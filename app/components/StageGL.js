@@ -1063,38 +1063,64 @@ export function createStageGL(canvas) {
     const tilt = .4;
     const yaw = -.46;
     // On phones the record needs room to slide out, and the caption sits below.
-    crateRig.position.set(p.workX - (view.narrow ? S * .24 : 0), view.narrow ? H * .02 : -H * .08, -D - S * .1);
+    crateRig.position.set(p.workX - (view.narrow ? S * .24 : 0), view.narrow ? -H * .02 : -H * .13, -D - S * .1);
     crateRig.rotation.set(tilt + py * .04, yaw - px * .07, 0);
-    const sway = p.reelVel * .06;
+    const sway = p.reelVel * .04;
+    const clamp01 = (v) => THREE.MathUtils.clamp(v, 0, 1);
+    const phase = (v, a, b) => ease(clamp01((v - a) / (b - a)));
+
+    // Poses, all hinged at the sleeve's bottom edge.
+    // In the crate: slot s from the front, leaning back a touch.
+    const restY = floorY + S * .02;
+    const slotZ = (slot) => -slot * gap - gap * .4;
+    const slotRx = (slot) => -.1 - slot * .015 + sway;
+    // Held up to play: clear of the lip, just in front of the crate, turned
+    // only partly towards you so the record's far edge stays in front of the
+    // stack instead of swinging back through it.
+    const showY = floorY + S * .5;
+    const showZ = front + S * .2;
+    const showRx = -tilt * .8;
+    const showRy = -yaw * .45;
+    // Carried back: high enough to clear the tops of the stack.
+    const carryY = floorY + S * 1.06;
+
     sleeves.forEach((sleeve, index) => {
       const d = index - p.workF;
-      const lift = ease(1 - Math.min(1, Math.abs(d)));
-      let x, y, z, rx, ry;
+      let x, y, z, rx, ry, held, lift;
       if (d >= 0) {
-        // In the crate, leaning back a touch, then pulled up and out.
-        const k = ease(Math.min(1, d));
-        x = lerp(-S * .05, 0, k);
-        y = lerp(floorY + S * .58, floorY + S * .02, k);
-        z = lerp(front * .2, -d * gap - gap * .4, k);
-        rx = lerp(-tilt * .85, -.1 - d * .02 + sway, k);
-        ry = lerp(-yaw * .75, 0, k);
+        // Next up: lift straight up out of the crate, then come forward over
+        // the lip and turn to face you. Starts once the last one has cleared.
+        const u = 1 - Math.min(1, d);
+        const up = phase(u, .45, .78);
+        const forward = phase(u, .68, 1);
+        x = lerp(0, -S * .05, forward);
+        y = lerp(restY, showY, up);
+        z = lerp(slotZ(d), showZ, forward);
+        rx = lerp(slotRx(d), showRx, forward);
+        ry = lerp(0, showRy, forward);
+        held = phase(u, .9, 1);
+        lift = phase(u, .5, 1);
       } else {
-        // Played: arc back over the stack and file in at the back of the crate.
-        const k = ease(Math.min(1, -d));
+        // Played: record in, rise over the stack, carry to the back, drop in.
+        const t = Math.min(1, -d);
         const slot = sleeves.length + Math.max(d, -sleeves.length + 1);
-        x = lerp(-S * .05, 0, k);
-        y = lerp(floorY + S * .58, floorY + S * .02, k) + Math.sin(Math.PI * Math.min(1, -d)) * S * .5;
-        z = lerp(front * .2, -slot * gap - gap * .4, k);
-        rx = lerp(-tilt * .85, -.1 - slot * .02 + sway, k);
-        ry = lerp(-yaw * .75, 0, k);
+        const rise = phase(t, .08, .22);
+        const back = phase(t, .2, .4);
+        const drop = phase(t, .38, .5);
+        x = lerp(-S * .05, 0, back);
+        y = lerp(lerp(showY, carryY, rise), restY, drop);
+        z = lerp(showZ, slotZ(slot), back);
+        rx = lerp(showRx, slotRx(slot), back);
+        ry = lerp(showRy, 0, back);
+        held = 1 - phase(t, 0, .1);
+        lift = 1 - phase(t, .05, .4);
       }
       sleeve.group.position.set(x, y, z);
       sleeve.group.rotation.set(rx, ry, 0, "YXZ");
-      const scale = 1 + lift * .06;
-      sleeve.group.scale.setScalar(scale);
+      sleeve.group.scale.setScalar(1 + held * .04);
 
-      // The record slides out of the sleeve being played.
-      const out = ease(THREE.MathUtils.clamp((lift - .35) / .65, 0, 1));
+      // The record slides out only once the sleeve is clear of the crate.
+      const out = held;
       sleeve.disc.visible = out > .002;
       sleeve.disc.position.x = S * .5 * out;
       sleeve.spin += dt * (calm ? .3 : 1.6) * out;

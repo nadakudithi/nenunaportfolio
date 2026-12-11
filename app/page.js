@@ -504,7 +504,7 @@ export default function Home() {
         };
         tl.eventCallback("onUpdate", sync);
 
-        // The belt swings in depth with scroll speed, and settles when you stop.
+        // Scroll speed: the GL drum bends with it; without WebGL the DOM belt swings.
         const lean = { v: 0 };
         const leanTo = gsap.quickTo(lean, "v", { duration: .7, ease: "power3.out" });
         leanTick = () => {
@@ -515,7 +515,12 @@ export default function Home() {
             return;
           }
           leanTo(gsap.utils.clamp(-11, 11, st.getVelocity() / 260));
-          if (P) P.reelVel = lean.v / 11;
+          // With WebGL the drum and crate react to speed themselves; leaning the
+          // DOM belt would only squash the "Selected work" title riding on it.
+          if (P) {
+            P.reelVel = lean.v / 11;
+            return;
+          }
           gsap.set(conveyor, {
             rotationY: lean.v,
             transformPerspective: Math.max(W, 1100) * 1.3,
