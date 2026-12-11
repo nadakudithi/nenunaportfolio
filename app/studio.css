@@ -86,7 +86,7 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-intro .st-kicker { color:#8c99f0; margin-bottom:18px; }
 
 /* ---- Conveyor: film strip + crate ---------------------------------------- */
-.st-conveyor { position:absolute; z-index:6; top:50%; left:calc(50% - var(--fw) / 2); display:flex; align-items:center; opacity:0; visibility:hidden; will-change:transform; color:#0d0d10; }
+.st-conveyor { position:absolute; z-index:6; top:50%; left:calc(50% - var(--fw) / 2); display:flex; align-items:center; opacity:0; visibility:hidden; will-change:transform; color:#edebe6; }
 .st-strip { position:relative; display:flex; gap:var(--fg); margin-left:-70vw; padding:var(--band) 24vw var(--band) 70vw; background:
   repeating-linear-gradient(90deg,#edebe6 0 calc(var(--band) * .42),transparent calc(var(--band) * .42) calc(var(--band) * .84)) 0 calc(var(--band) * .26) / 100% calc(var(--band) * .3) no-repeat,
   repeating-linear-gradient(90deg,#edebe6 0 calc(var(--band) * .42),transparent calc(var(--band) * .42) calc(var(--band) * .84)) 0 calc(100% - var(--band) * .26) / 100% calc(var(--band) * .3) no-repeat,
@@ -98,9 +98,9 @@ html:has(.studio) { scroll-behavior:auto; }
 
 .st-crate-title { flex:none; margin:0 9vw 0 8vw; transform:translateY(-4vh); }
 .st-crate-title h2 { margin:0; font-size:clamp(58px,8.6vw,150px); font-weight:500; line-height:.86; letter-spacing:-.065em; }
-.st-crate-title>p:last-child { margin:22px 0 0; color:#5f5f66; font-size:13px; }
-.st-crate-title .st-kicker { color:#6e7fe0; }
-.st-crate { display:flex; gap:calc(var(--sleeve) * .62); padding-right:60vw; transform:translateY(-6vh); }
+.st-crate-title>p:last-child { margin:22px 0 0; color:#8d8f9c; font-size:13px; }
+.st-crate-title .st-kicker { color:#8c99f0; }
+.st-crate { position:relative; display:flex; gap:calc(var(--sleeve) * .62); padding-right:60vw; transform:translateY(-6vh); }
 .st-sleeve { position:relative; flex:none; display:block; width:var(--sleeve); aspect-ratio:1; opacity:.42; transform:scale(.86); transition:opacity .6s ease,transform .7s cubic-bezier(.2,.8,.2,1); }
 .st-sleeve.is-active { opacity:1; transform:none; }
 .st-sleeve-cover { position:absolute; z-index:2; inset:0; overflow:hidden; border-radius:4px; background:#f7f6f2; box-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 18px 40px rgba(20,20,30,.22),0 2px 6px rgba(20,20,30,.12); }
@@ -117,13 +117,14 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-sleeve.is-active .st-sleeve-disc i { animation:st-spin 4s linear infinite; }
 .st-sleeve-no { position:absolute; z-index:3; left:10px; top:10px; padding:4px 7px; border-radius:999px; color:#edebe6; background:rgba(10,10,12,.78); font-size:9px; letter-spacing:.14em; }
 
-.st-caption { position:absolute; z-index:9; left:5vw; bottom:6vh; width:min(560px,88vw); color:#0d0d10; opacity:0; visibility:hidden; transform:translateY(14px); transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1),visibility 0s linear .45s; }
+.st-caption { position:absolute; z-index:9; left:5vw; bottom:6vh; width:min(560px,88vw); color:#edebe6; opacity:0; visibility:hidden; transform:translateY(14px); transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1),visibility 0s linear .45s; }
 .st-caption.is-visible { opacity:1; visibility:visible; transform:none; transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1),visibility 0s; }
-.st-caption .st-kicker { color:#6e7fe0; margin-bottom:8px; }
+.st-caption .st-kicker { color:#8c99f0; margin-bottom:8px; }
 .st-caption h3 { margin:0 0 10px; font-size:clamp(36px,4.4vw,70px); font-weight:500; line-height:.95; letter-spacing:-.055em; animation:st-caption-in .55s cubic-bezier(.2,.8,.2,1); }
-.st-caption p { margin:0; color:#4e4e55; font-size:14px; line-height:1.5; }
-.st-caption em { display:block; margin-top:4px; color:#8a8a90; font-size:12px; font-style:normal; }
-.st-caption a { display:inline-flex; gap:8px; margin-top:16px; padding-bottom:4px; border-bottom:1px solid #0d0d10; font-size:11px; letter-spacing:.14em; text-transform:uppercase; }
+.st-caption p { margin:0; color:#aaa9ad; font-size:14px; line-height:1.5; }
+.st-caption em { display:block; margin-top:4px; color:#6c6e7a; font-size:12px; font-style:normal; }
+.st-caption a { display:inline-flex; gap:8px; margin-top:16px; padding-bottom:4px; border-bottom:1px solid #edebe6; font-size:11px; letter-spacing:.14em; text-transform:uppercase; transition:border-color .2s,color .2s; }
+.st-caption a:hover { color:#8c99f0; border-color:#8c99f0; }
 @keyframes st-caption-in { from { opacity:0; transform:translateY(12px); } }
 
 /* ---- Reel: now-playing readout ------------------------------------------- */
@@ -170,7 +171,7 @@ html:has(.studio) { scroll-behavior:auto; }
   .st-hero-sub { max-width:300px; text-align:center; line-height:1.5; }
   .st-intro { left:20px; right:20px; bottom:5vh; width:auto; font-size:13px; line-height:1.55; }
   .st-photo-shade { background:linear-gradient(0deg,rgba(5,6,10,.95) 0%,rgba(5,6,10,.7) 48%,transparent 78%); }
-  .st-crate-title { margin:0 18vw 0 12vw; }
+  .st-crate-title { margin:0 34vw 0 12vw; }
   .st-crate { transform:translateY(-12vh); }
   .st-caption { left:20px; bottom:4vh; }
   .st-reel-hud { left:20px; bottom:5vh; }
@@ -194,3 +195,9 @@ html:has(.studio) { scroll-behavior:auto; }
 .has-gl .st-floor { display:none; }
 /* The drum draws the film; the DOM strip keeps its size so the belt maths holds. */
 .has-gl .st-strip { opacity:0; }
+/* Likewise the crate: the GL one is drawn over DOM sleeve 01, and one link
+   there always opens whichever record is being played. */
+.has-gl .st-sleeve { opacity:0 !important; pointer-events:none; }
+.st-work-hit { display:none; }
+.has-gl .st-work-hit { position:absolute; z-index:4; left:calc(var(--sleeve) * -.1); top:calc(var(--sleeve) * -.55); display:block; width:calc(var(--sleeve) * 1.15); height:calc(var(--sleeve) * 1.5); border-radius:6px; }
+.has-gl .st-work-hit:focus-visible { outline:1px solid #8c99f0; outline-offset:6px; }

@@ -177,7 +177,10 @@ export function createStageGL(canvas) {
     reelX: 0,          // strip position at screen centre (px along the strip)
     reelBend: 0,       // 0 flat → 1 wrapped round the drum
     reelVel: 0,        // scroll speed, −1…1
-    tint: 0            // how much the playing clip lights the room
+    tint: 0,           // how much the playing clip lights the room
+    workA: 0,          // the record crate
+    workX: 0,          // crate centre, px from screen centre
+    workF: -1          // which sleeve is pulled out (fractional while flipping)
   };
 
   const scene = new THREE.Scene();
@@ -847,6 +850,268 @@ export function createStageGL(canvas) {
     }
   };
 
+  // ---- Side B: a crate of record sleeves (rides the camera) -----------------
+  // Sleeves stand in a lacquered crate. The one being played is lifted out and
+  // turned to face you, its record sliding out the side; the ones already
+  // played lean forward against the front of the crate.
+  const crateRig = new THREE.Group();
+  crateRig.visible = false;
+  camera.add(crateRig);
+  const crateParts = new THREE.Group();
+  crateRig.add(crateParts);
+  const crateMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(.035, .036, .045), metalness: .55, roughness: .32, envMap: env, envMapIntensity: 1.1, transparent: true });
+  const trimMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(.8, .82, .9), metalness: 1, roughness: .3, envMap: env, envMapIntensity: .75, transparent: true });
+  const plateMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: .4, roughness: .4, envMap: env, envMapIntensity: .9, transparent: true });
+  const edgeMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(.05, .05, .055), transparent: true });
+  const backMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(.018, .018, .021), transparent: true });
+  const crateMaterials = [crateMaterial, trimMaterial, plateMaterial, edgeMaterial, backMaterial];
+
+  const makePlate = (fontFamily) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 256;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#17181f";
+    g.fillRect(0, 0, 1024, 256);
+    g.fillStyle = "#cfcdc6";
+    g.textBaseline = "middle";
+    g.font = `600 54px ${fontFamily}`;
+    if ("letterSpacing" in g) g.letterSpacing = "10px";
+    g.fillText("SIDE B", 64, 128);
+    g.globalAlpha = .55;
+    g.font = `500 34px ${fontFamily}`;
+    if ("letterSpacing" in g) g.letterSpacing = "7px";
+    g.textAlign = "right";
+    g.fillText("SELECTED WORK · 05", 960, 130);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    return texture;
+  };
+
+  const coverVertex = /* glsl */ `
+    varying vec2 vUv;
+    varying vec3 vN;
+    varying vec3 vV;
+    void main(){
+      vUv = uv;
+      vec4 mv = modelViewMatrix * vec4(position, 1.);
+      vN = normalize(normalMatrix * normal);
+      vV = normalize(-mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }
+  `;
+  const coverFragment = /* glsl */ `
+    uniform sampler2D uMap;
+    uniform float uA, uLight, uHas, uTime, uSheen;
+    varying vec2 vUv;
+    varying vec3 vN;
+    varying vec3 vV;
+    void main(){
+      vec3 tex = mix(vec3(.03), texture2D(uMap, vUv).rgb, uHas);
+      vec3 col = tex * mix(.18, .8, uLight);
+      // Gloss on the sleeve's laminate: a soft band that travels as it turns.
+      float facing = max(dot(normalize(vN), normalize(vV)), 0.);
+      float band = exp(-pow((vUv.x * .8 + vUv.y * .5 - uSheen) * 5., 2.));
+      col += vec3(.85, .88, 1.) * band * .05 * uLight;
+      col *= .55 + .45 * facing;
+      // Worn edges.
+      vec2 e = min(vUv, 1. - vUv);
+      col *= .75 + .25 * smoothstep(0., .015, min(e.x, e.y));
+      gl_FragColor = vec4(col, uA);
+    }
+  `;
+  const discFragment = /* glsl */ `
+    uniform float uA, uLight, uSpin;
+    uniform vec3 uTone;
+    varying vec2 vUv;
+    void main(){
+      vec2 q = vUv * 2. - 1.;
+      float r = length(q);
+      float a = atan(q.y, q.x);
+      float fwr = fwidth(r) * 380.;
+      float fine = mix(.5, .5 + .5 * sin(r * 380.), 1. - smoothstep(.5, 2., fwr));
+      float gaps = smoothstep(.008, 0., abs(r - .62)) + smoothstep(.008, 0., abs(r - .8));
+      float s = abs(cos(a - .9));
+      vec3 col = vec3(.006, .006, .008) + vec3(.008) * fine;
+      col += vec3(.8, .84, 1.) * (pow(s, 60.) * .45 + pow(s, 8.) * .04) * smoothstep(.36, .5, r) * (.7 + .3 * fine) * (1. - gaps * .6);
+      col += vec3(.12, .125, .15) * smoothstep(.975, .995, r);
+      // Label, turning.
+      float t = fract((a + uSpin) / 6.28318);
+      vec3 label = uTone * (.45 + .55 * smoothstep(0., 1., abs(t - .5) * 2.));
+      label = mix(label, vec3(.9, .9, .88), step(abs(t - .25), .006) * step(.2, r) * step(r, .3));
+      col = mix(col, label, 1. - smoothstep(.335, .34, r));
+      col = mix(col, vec3(.85, .85, .82), 1. - smoothstep(.04, .045, r));
+      col = mix(col, vec3(.02), 1. - smoothstep(.022, .026, r));
+      col *= mix(.35, 1., uLight);
+      gl_FragColor = vec4(col, uA * (1. - smoothstep(.995, 1., r)));
+    }
+  `;
+  const discGeometry = new THREE.PlaneGeometry(1, 1);
+  const sleeveGeometry = new THREE.BoxGeometry(1, 1, 1);
+
+  const coverFor = (img) => {
+    const canvas = document.createElement("canvas");
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    return { img, canvas, texture, ready: false };
+  };
+  const refreshCover = (cover) => {
+    if (cover.ready || !cover.img.complete || !cover.img.naturalWidth) return;
+    cover.canvas.width = cover.canvas.height = 1024;
+    const g = cover.canvas.getContext("2d");
+    // object-fit: cover into a square.
+    const { naturalWidth: w, naturalHeight: h } = cover.img;
+    const side = Math.min(w, h);
+    g.drawImage(cover.img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 1024, 1024);
+    cover.texture.needsUpdate = true;
+    cover.ready = true;
+  };
+  const coverCache = new Map();
+
+  let crate = null;
+  let plateFont = "";
+  const setWork = ({ covers, tones, S }) => {
+    crateParts.children.forEach((part) => { if (part.geometry !== sleeveGeometry) part.geometry.dispose(); });
+    crateParts.clear();
+    crate?.sleeves.forEach((sleeve) => {
+      crateRig.remove(sleeve.group);
+      sleeve.coverMaterial.dispose();
+      sleeve.disc.material.dispose();
+    });
+
+    const n = covers.length;
+    const thick = Math.max(3, S * .014);
+    const gap = S * .13;
+    const wall = S * .028;
+    const inner = S * 1.08;
+    const front = S * .1;
+    const back = -(n + .6) * gap - S * .02;
+    const depth = front - back;
+    const floorY = -S / 2 - S * .02;
+    const box = (material, w, h, d, x, y, z) => {
+      const mesh = new THREE.Mesh(sleeveGeometry, material);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      mesh.renderOrder = 5;
+      crateParts.add(mesh);
+      return mesh;
+    };
+    const lip = S * .34;
+    const rear = S * .62;
+    // Floor, front, back, sides (the sides slope from the back down to the lip).
+    box(crateMaterial, inner + wall * 2, wall, depth + wall * 2, 0, floorY - wall / 2, (front + back) / 2);
+    box(crateMaterial, inner + wall * 2, lip, wall, 0, floorY + lip / 2, front + wall / 2);
+    box(crateMaterial, inner + wall * 2, rear, wall, 0, floorY + rear / 2, back - wall / 2);
+    [-1, 1].forEach((side) => {
+      const panel = box(crateMaterial, wall, (lip + rear) / 2, depth, side * (inner / 2 + wall / 2), floorY + (lip + rear) / 4, (front + back) / 2);
+      panel.userData.side = side;
+      box(trimMaterial, wall * 1.3, wall * .5, depth + wall, side * (inner / 2 + wall / 2), floorY + (lip + rear) / 2, (front + back) / 2);
+    });
+    box(trimMaterial, inner + wall * 2.6, wall * .5, wall * 1.4, 0, floorY + lip, front + wall / 2);
+    box(trimMaterial, inner + wall * 2.6, wall * .5, wall * 1.4, 0, floorY + rear, back - wall / 2);
+    // Name plate on the front.
+    const family = getComputedStyle(document.body).fontFamily || "sans-serif";
+    if (family !== plateFont || !plateMaterial.map) {
+      plateFont = family;
+      plateMaterial.map?.dispose();
+      plateMaterial.map = makePlate(family);
+      plateMaterial.needsUpdate = true;
+    }
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(inner * .62, inner * .62 / 4), plateMaterial);
+    plate.position.set(0, floorY + lip * .5, front + wall + .5);
+    plate.renderOrder = 6;
+    crateParts.add(plate);
+
+    const sleeves = covers.map((img, index) => {
+      if (!coverCache.has(img)) coverCache.set(img, coverFor(img));
+      const coverTex = coverCache.get(img);
+      const group = new THREE.Group();
+      const coverMaterial = new THREE.ShaderMaterial({
+        transparent: true,
+        uniforms: { ...shared, uMap: { value: coverTex.texture }, uA: { value: 1 }, uLight: { value: 0 }, uHas: { value: 0 }, uSheen: { value: 0 } },
+        vertexShader: coverVertex,
+        fragmentShader: coverFragment
+      });
+      // Box faces: +x, −x, +y, −y, +z (cover), −z.
+      const cover = new THREE.Mesh(sleeveGeometry, [edgeMaterial, edgeMaterial, edgeMaterial, edgeMaterial, coverMaterial, backMaterial]);
+      cover.scale.set(S, S, thick);
+      cover.position.y = S / 2;
+      cover.renderOrder = 7;
+      const discMaterial = new THREE.ShaderMaterial({
+        transparent: true,
+        uniforms: { ...shared, uA: { value: 1 }, uLight: { value: 0 }, uSpin: { value: 0 }, uTone: { value: color(tones[index]) } },
+        vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+        fragmentShader: discFragment
+      });
+      const disc = new THREE.Mesh(discGeometry, discMaterial);
+      disc.scale.set(S * .94, S * .94, 1);
+      disc.position.set(0, S / 2, -thick * .6);
+      disc.renderOrder = 6;
+      group.add(disc, cover);
+      crateRig.add(group);
+      return { group, cover, coverMaterial, disc, coverTex, spin: Math.random() * 6 };
+    });
+    crate = { sleeves, S, gap, front, floorY, thick };
+  };
+
+  const lerp = THREE.MathUtils.lerp;
+  const ease = (x) => x * x * (3 - 2 * x);
+  const placeCrate = (W, H, D, px, py, dt, time) => {
+    const { sleeves, S, gap, front, floorY } = crate;
+    const tilt = .4;
+    const yaw = -.46;
+    // On phones the record needs room to slide out, and the caption sits below.
+    crateRig.position.set(p.workX - (view.narrow ? S * .24 : 0), view.narrow ? H * .02 : -H * .08, -D - S * .1);
+    crateRig.rotation.set(tilt + py * .04, yaw - px * .07, 0);
+    const sway = p.reelVel * .06;
+    sleeves.forEach((sleeve, index) => {
+      const d = index - p.workF;
+      const lift = ease(1 - Math.min(1, Math.abs(d)));
+      let x, y, z, rx, ry;
+      if (d >= 0) {
+        // In the crate, leaning back a touch, then pulled up and out.
+        const k = ease(Math.min(1, d));
+        x = lerp(-S * .05, 0, k);
+        y = lerp(floorY + S * .58, floorY + S * .02, k);
+        z = lerp(front * .2, -d * gap - gap * .4, k);
+        rx = lerp(-tilt * .85, -.1 - d * .02 + sway, k);
+        ry = lerp(-yaw * .75, 0, k);
+      } else {
+        // Played: arc back over the stack and file in at the back of the crate.
+        const k = ease(Math.min(1, -d));
+        const slot = sleeves.length + Math.max(d, -sleeves.length + 1);
+        x = lerp(-S * .05, 0, k);
+        y = lerp(floorY + S * .58, floorY + S * .02, k) + Math.sin(Math.PI * Math.min(1, -d)) * S * .5;
+        z = lerp(front * .2, -slot * gap - gap * .4, k);
+        rx = lerp(-tilt * .85, -.1 - slot * .02 + sway, k);
+        ry = lerp(-yaw * .75, 0, k);
+      }
+      sleeve.group.position.set(x, y, z);
+      sleeve.group.rotation.set(rx, ry, 0, "YXZ");
+      const scale = 1 + lift * .06;
+      sleeve.group.scale.setScalar(scale);
+
+      // The record slides out of the sleeve being played.
+      const out = ease(THREE.MathUtils.clamp((lift - .35) / .65, 0, 1));
+      sleeve.disc.visible = out > .002;
+      sleeve.disc.position.x = S * .5 * out;
+      sleeve.spin += dt * (calm ? .3 : 1.6) * out;
+      const cu = sleeve.coverMaterial.uniforms;
+      refreshCover(sleeve.coverTex);
+      cu.uHas.value = sleeve.coverTex.ready ? 1 : 0;
+      cu.uLight.value = .3 + .7 * lift;
+      cu.uA.value = p.workA;
+      cu.uSheen.value = 1.6 - lift * 1.2 + Math.sin(time * .4 + index) * .05;
+      const du = sleeve.disc.material.uniforms;
+      du.uLight.value = .4 + .6 * out;
+      du.uA.value = p.workA;
+      du.uSpin.value = sleeve.spin;
+    });
+    crateMaterials.forEach((material) => { material.opacity = p.workA; });
+  };
+
   // A light that follows the cursor, for highlights on the ball.
   const cursorLight = new THREE.PointLight(0xdfe4ff, .45, 0, 0);
   camera.add(cursorLight);
@@ -1017,6 +1282,16 @@ export function createStageGL(canvas) {
       });
       if (lit && ++tintTick % 6 === 0) sampleTint(lit);
     }
+    // Crate: placed every frame; the room takes the colour of the record's label.
+    const crateOn = !!crate && p.workA > .002;
+    crateRig.visible = crateOn;
+    if (crateOn) {
+      placeCrate(W, H, D, px, py, dt, time);
+      const playing = crate.sleeves[THREE.MathUtils.clamp(Math.round(p.workF), 0, crate.sleeves.length - 1)];
+      tintGoal.copy(playing.disc.material.uniforms.uTone.value);
+      floorMaterial.uniforms.uPool.value.set(p.workX, -D * 1.15, p.workA * .9);
+    }
+
     tintNow.lerp(tintGoal, .045);
     const tintA = p.tint * (1 - p.paper);
     bgU.uTint.value.copy(tintNow);
@@ -1041,6 +1316,7 @@ export function createStageGL(canvas) {
     p,
     layout,
     setReel,
+    setWork,
     setPointer,
     pause: (value) => { running = !value; },
     dispose() {
@@ -1056,6 +1332,7 @@ export function createStageGL(canvas) {
       });
       mediaTextures.forEach((entry) => entry.texture.dispose());
       captionTexture?.dispose();
+      coverCache.forEach((cover) => cover.texture.dispose());
       envTarget.dispose();
       target.dispose();
       composer.dispose();

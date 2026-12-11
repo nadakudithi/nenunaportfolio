@@ -21,8 +21,8 @@ gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
     intro    the name flies into the nav, the camera tilts up, the record rises
              and its label develops into the portrait, which opens full-bleed
     gallery  the portrait shrinks into the first frame of a film strip and the
-             lights come up; the strip pans through the motion reel
-    work     the same conveyor keeps moving into a crate of record sleeves
+             film forms round it and rolls onto a drum: the motion reel
+    work     the film runs off and a crate rides in; scroll flips through it
     about    lights down, polaroids drop onto the floor
     contact  the camera tilts back down to the floor and the turntable
 */
@@ -32,8 +32,6 @@ const PHOTO_W = 7680;
 const PHOTO_H = 4320;
 // Where the face sits in the portrait (fractions of the image).
 const FACE = { x: .5, y: .228, width: .115 };
-const INK = "#07080c";
-const PAPER = "#edebe6";
 
 const projects = [
   { id: "01", title: "Hydrate AI", summary: "Hydration changes every day. So does the system.", note: "Agentic AI concept project", sector: "Wellness · Mobile product", tone: "#6e7fe0", thumbnail: "/media/work/Work%20Discs/01-Water%20Habit%20Thumbnail.png" },
@@ -242,7 +240,6 @@ export default function Home() {
         const floor = q(".st-floor")[0];
         const disco = q(".st-disco")[0];
         const rays = q(".st-rays")[0];
-        const bg = q(".st-bg")[0];
         const glow = q(".st-bg-glow")[0];
         const photo = q(".st-photo")[0];
         const photoImg = q(".st-photo img")[0];
@@ -287,6 +284,7 @@ export default function Home() {
         const panTo = (element) => -(centre(element) - origin);
         const frameCentres = frames.map((frame) => centre(frame) - origin);
         const sleeveCentres = sleeves.map((element) => centre(element) - origin);
+        gl?.setWork({ covers: sleeves.map((element) => element.querySelector(".st-sleeve-cover img")), tones: projects.map((item) => item.tone), S: sleeve * (narrow ? .74 : .8) });
         const frameStep = frameCentres.length > 1 ? frameCentres[1] - frameCentres[0] : fw;
 
         // The GL drum draws the strip; the DOM one stays for layout and fallback.
@@ -375,34 +373,41 @@ export default function Home() {
         // Ease out of the reel's constant speed so the belt doesn't jolt.
         const reelEnd = t;
         const speed = -galleryEnd / galleryDuration;
-        const toCrate = galleryEnd - panTo(sleeves[0]);
+        // With WebGL the belt stops with the title at the left margin and the
+        // crate to its right; small screens just centre the crate.
+        const titleStop = W * .05 - (W / 2 - fw / 2) - offsetWithin(q(".st-crate-title")[0], conveyor);
+        const crateStop = P && !narrow ? Math.max(panTo(sleeves[0]), Math.min(titleStop, W * .2 - sleeveCentres[0])) : panTo(sleeves[0]);
+        const toCrate = galleryEnd - crateStop;
         const crateDuration = gsap.utils.clamp(.8, 2.4, 2 * toCrate / speed);
-        tl.to(conveyor, { x: panTo(sleeves[0]), duration: crateDuration, ease: "power2.out" }, t);
-        // Lights up for Side B: the film unrolls flat and runs off.
-        tl.to(bg, { backgroundColor: PAPER, duration: .9 }, t + .1)
-          .to(".st-name-ink", { filter: "invert(0.88)", duration: .9 }, t + .1);
+        tl.to(conveyor, { x: crateStop, duration: crateDuration, ease: "power2.out" }, t);
+        // Side B: the film unrolls flat and runs off; the crate rides in behind
+        // it and the first sleeve is pulled out.
         if (P) {
           tl.to(P, { reelBend: 0, duration: Math.min(1.1, crateDuration), ease: "power2.inOut" }, t)
-            .to(P, { paper: 1, bloom: 0, spots: .7, dust: 0, glow: 0, tint: 0, floorA: 0, pitch: .62, duration: .9 }, t + .1)
-            .to(P, { reelA: 0, duration: .2 }, t + crateDuration - .2);
+            .to(P, { spots: .3, glow: .35, dust: .18, bloom: .55, tint: .85, floorH: .3, duration: .9 }, t + .1)
+            .to(P, { reelA: 0, duration: .2 }, t + crateDuration - .2)
+            .to(P, { workA: 1, duration: .35 }, t + crateDuration * .25)
+            .to(P, { workF: 0, duration: .8, ease: "power2.out" }, t + crateDuration - .35);
         }
         t += crateDuration;
-        tl.addLabel("work", t);
+        tl.addLabel("work", t + .25);
         t += .5;
         for (let index = 1; index < sleeves.length; index++) {
-          tl.to(conveyor, { x: panTo(sleeves[index]), duration: .65 }, t);
-          t += .65 + .45;
+          // With WebGL the crate stays put and you flip through it; without,
+          // the belt carries each sleeve to the middle.
+          if (P) tl.to(P, { workF: index, duration: .75 }, t);
+          else tl.to(conveyor, { x: panTo(sleeves[index]), duration: .65 }, t);
+          t += .75 + .45;
         }
         const workEnd = t;
 
         // ---- 5. Lights down, polaroids drop ---------------------------------
         const tA = t;
         tl.to(conveyor, { x: "-=" + W * .8, autoAlpha: 0, duration: .9, ease: "power2.in" }, tA)
-          .to(bg, { backgroundColor: INK, duration: .8 }, tA + .25)
-          .to(P || {}, { paper: 0, bloom: .95, spots: 1, duration: .8 }, tA + .25)
+          .to(P || {}, { workA: 0, duration: .6, ease: "power2.in" }, tA + .3)
+          .to(P || {}, { bloom: .95, spots: 1, tint: 0, pitch: .62, floorH: .26, duration: .8 }, tA + .25)
           .fromTo(P || {}, { discoY: -.32, discoA: 0 }, { discoY: 0, discoA: 1, duration: .8, immediateRender: false }, tA + .45)
           .to(P || {}, { rays: .55, dust: .7, duration: .7 }, tA + .9)
-          .to(".st-name-ink", { filter: "invert(0)", duration: .8 }, tA + .25)
           .fromTo(disco, { autoAlpha: 0, y: -H * .3 }, { autoAlpha: 1, y: 0, duration: .8, immediateRender: false }, tA + .45)
           .fromTo(rays, { autoAlpha: 0, scaleY: .1 }, { autoAlpha: .5, scaleY: 1, duration: .7, immediateRender: false }, tA + .9)
           .set(aboutLayer, { autoAlpha: 1 }, tA + .6)
@@ -477,7 +482,11 @@ export default function Home() {
           if (reelBar) gsap.set(reelBar, { scaleX: gsap.utils.clamp(0, 1, (time - reelStart) / (reelEnd - reelStart)) });
 
           let work = -1;
-          if (beltLive && time > tl.labels.work - .6) {
+          if (P) {
+            // The GL crate rides the belt where the DOM crate would be.
+            P.workX = sleeveCentres[0] + beltX;
+            if (beltLive && time < tA + .3 && P.workF > -.45) work = Math.round(P.workF);
+          } else if (beltLive && time > tl.labels.work - .6) {
             sleeveCentres.forEach((position, index) => {
               if (Math.abs(position + beltX) < sleeve * .55) work = index;
             });
@@ -664,6 +673,7 @@ export default function Home() {
             </div>
 
             <div className="st-crate">
+              <Link href={"/work/" + project.slug} className="st-work-hit" tabIndex={activeWork >= 0 ? 0 : -1} aria-label={`${project.title} — open case study`} />
               {projects.map((item, index) => (
                 <Link
                   href={"/work/" + item.slug}
