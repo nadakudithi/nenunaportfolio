@@ -126,6 +126,18 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-caption a { display:inline-flex; gap:8px; margin-top:16px; padding-bottom:4px; border-bottom:1px solid #0d0d10; font-size:11px; letter-spacing:.14em; text-transform:uppercase; }
 @keyframes st-caption-in { from { opacity:0; transform:translateY(12px); } }
 
+/* ---- Reel: now-playing readout ------------------------------------------- */
+.st-reel-hud { position:absolute; z-index:9; left:5vw; bottom:6vh; color:#edebe6; pointer-events:none; opacity:0; visibility:hidden; transform:translateY(14px); transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1),visibility 0s linear .45s; }
+.st-reel-hud.is-visible { opacity:1; visibility:visible; transform:none; transition:opacity .45s ease,transform .45s cubic-bezier(.2,.8,.2,1),visibility 0s; }
+.st-reel-hud .st-kicker { color:#8c99f0; margin-bottom:12px; }
+.st-reel-count { display:flex; align-items:baseline; gap:12px; margin:0; overflow:hidden; font-size:clamp(46px,5.2vw,88px); font-weight:500; line-height:.92; letter-spacing:-.06em; font-variant-numeric:tabular-nums; }
+.st-reel-count b { display:block; font-weight:inherit; animation:st-count-in .45s cubic-bezier(.2,.8,.2,1); }
+.st-reel-count span { color:#6c6e7a; font-size:12px; letter-spacing:.16em; }
+.st-reel-title { margin:12px 0 0; color:#d9a441; font-size:11px; letter-spacing:.18em; text-transform:uppercase; animation:st-caption-in .45s cubic-bezier(.2,.8,.2,1); }
+.st-reel-bar { display:block; width:min(240px,42vw); height:1px; margin-top:16px; background:rgba(237,235,230,.16); }
+.st-reel-bar i { display:block; height:100%; background:#edebe6; transform:scaleX(0); transform-origin:0 50%; }
+@keyframes st-count-in { from { opacity:0; transform:translateY(40%); } }
+
 /* ---- Off-duty polaroids ---------------------------------------------------- */
 .st-about { position:absolute; z-index:9; inset:0; opacity:0; visibility:hidden; }
 .st-about-head { position:absolute; left:5vw; top:14vh; }
@@ -161,6 +173,7 @@ html:has(.studio) { scroll-behavior:auto; }
   .st-crate-title { margin:0 18vw 0 12vw; }
   .st-crate { transform:translateY(-12vh); }
   .st-caption { left:20px; bottom:4vh; }
+  .st-reel-hud { left:20px; bottom:5vh; }
   .st-caption p { font-size:13px; }
   .st-about-head { left:20px; top:11vh; }
   .st-about-head h2 { font-size:30px; }
@@ -179,3 +192,5 @@ html:has(.studio) { scroll-behavior:auto; }
 .has-gl .st-disco,
 .has-gl .st-vinyl,
 .has-gl .st-floor { display:none; }
+/* The drum draws the film; the DOM strip keeps its size so the belt maths holds. */
+.has-gl .st-strip { opacity:0; }

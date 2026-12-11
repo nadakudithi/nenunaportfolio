@@ -172,7 +172,12 @@ export function createStageGL(canvas) {
     rays: 0,
     dust: .25,
     bloom: .95,
-    parallax: 1
+    parallax: 1,
+    reelA: 0,          // the film drum
+    reelX: 0,          // strip position at screen centre (px along the strip)
+    reelBend: 0,       // 0 flat → 1 wrapped round the drum
+    reelVel: 0,        // scroll speed, −1…1
+    tint: 0            // how much the playing clip lights the room
   };
 
   const scene = new THREE.Scene();
@@ -203,16 +208,18 @@ export function createStageGL(canvas) {
       uSpots: { value: 0 },
       uPointerA: { value: 1 },
       uPointer: { value: new THREE.Vector2(.5, .5) },
-      uHorizon: { value: .44 }
+      uHorizon: { value: .44 },
+      uTint: { value: color(BLUE) },
+      uTintA: { value: 0 }
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main(){ vUv = uv; gl_Position = vec4(position.xy, 1., 1.); }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uPaper, uGlow, uSpots, uPointerA, uHorizon;
+      uniform float uTime, uPaper, uGlow, uSpots, uPointerA, uHorizon, uTintA;
       uniform vec2 uRes, uPointer;
-      uniform vec3 uInk, uPaperC, uBlue, uRed;
+      uniform vec3 uInk, uPaperC, uBlue, uRed, uTint;
       varying vec2 vUv;
       ${HASH}
       ${SPOTS}
@@ -231,6 +238,10 @@ export function createStageGL(canvas) {
         // Cursor light.
         vec2 pd = (uv - uPointer) * vec2(aspect, 1.);
         col += uBlue * .07 * exp(-dot(pd, pd) * 16.) * uPointerA * ink;
+
+        // Light spilling off the clip that's playing.
+        vec2 td = vec2((uv.x - .5) * aspect, uv.y - .5);
+        col += uTint * (.05 * exp(-(td.x * td.x * .9 + td.y * td.y * 4.) * 1.5) + .007 * exp(-(td.x * td.x * .25 + td.y * td.y))) * uTintA * ink;
 
         // Mirror-ball reflections: bright on ink, a soft warm dapple on paper.
         vec3 s = discoSpots(uv, aspect, uTime, mix(34., 18., uPaper));
@@ -259,7 +270,10 @@ export function createStageGL(canvas) {
       uCell: { value: 100 },
       uFar: { value: 10000 },
       uSpots: { value: 0 },
-      uPool: { value: new THREE.Vector3(0, 0, 0) }
+      uPool: { value: new THREE.Vector3(0, 0, 0) },
+      uTint: { value: color(BLUE) },
+      uTintA: { value: 0 },
+      uTintZ: { value: 1000 }
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -270,8 +284,8 @@ export function createStageGL(canvas) {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uA, uCell, uFar, uSpots;
-      uniform vec3 uInk, uBlue, uRed, uPool;
+      uniform float uTime, uA, uCell, uFar, uSpots, uTintA, uTintZ;
+      uniform vec3 uInk, uBlue, uRed, uPool, uTint;
       varying vec3 vWorld;
       ${HASH}
       ${SPOTS}
@@ -290,6 +304,10 @@ export function createStageGL(canvas) {
         // Light pooling where the record stands.
         vec2 pd = (vWorld.xz - uPool.xy) / vec2(uCell * 4.5, uCell * 7.);
         col += mix(uBlue, uRed, .25) * .16 * exp(-dot(pd, pd)) * uPool.z;
+
+        // The film's light on the floor in front of the drum.
+        vec2 td = (vWorld.xz - vec2(0., -uTintZ)) / vec2(uCell * 9., uCell * 5.);
+        col += uTint * .14 * exp(-dot(td, td)) * uTintA;
 
         // Ball reflections skating across the floor.
         vec2 fuv = vec2(vWorld.x / (uCell * 30.) + .5, fract(-vWorld.z / (uCell * 26.)));
@@ -549,6 +567,286 @@ export function createStageGL(canvas) {
   dust.frustumCulled = false;
   camera.add(dust);
 
+  // ---- The reel: the film strip wrapped round a drum (rides the camera) -----
+  // Strip coordinates are pixels along the film, with frame 0 centred at s = 0.
+  // The vertex shader rolls them onto a drum whose front touches depth D, so
+  // with no bend the strip sits flat and lines up with the DOM conveyor.
+  const BEND = /* glsl */ `
+    uniform float uOffset, uBend;
+    varying float vTh;
+    vec3 bendStrip(float s, float y){
+      float x = s - uOffset;
+      vTh = x * uBend;
+      if (uBend < 1e-7) return vec3(x, y, 0.);
+      return vec3(sin(vTh) / uBend, y, (cos(vTh) - 1.) / uBend);
+    }
+  `;
+  // Faces turned more than ~70° away fade out; nothing wraps round the back.
+  const DRUM = /* glsl */ `
+    float drumVis(float th){ return 1. - smoothstep(1.05, 1.5, abs(th)); }
+    float drumSheen(float th){ return pow(max(0., cos(th * 1.7 + .6)), 36.); }
+  `;
+  const reelRig = new THREE.Group();
+  reelRig.visible = false;
+  camera.add(reelRig);
+  const reelU = { uOffset: { value: 0 }, uBend: { value: 0 }, uA: { value: 0 }, uPaper: { value: 0 } };
+
+  const bandMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      ...shared,
+      ...reelU,
+      uMid: { value: 0 }, uLen: { value: 1 }, uHalf: { value: 1 },
+      uLeft: { value: 0 }, uRight: { value: 1 },
+      uBand: { value: 20 }, uFh: { value: 100 }, uFw: { value: 100 }, uStep: { value: 100 },
+      uRows: { value: 1 }, uCapW: { value: 100 }, uCapH: { value: 10 }, uCaps: { value: null },
+      uGold: { value: color("#d9a441") },
+      uBack: { value: new THREE.Color(.78, .6, .4) }
+    },
+    vertexShader: /* glsl */ `
+      ${BEND}
+      uniform float uMid, uLen, uHalf;
+      varying vec2 vL;
+      void main(){
+        float s = uMid + position.x * uLen;
+        float y = position.y * uHalf * 2.;
+        vL = vec2(s, y);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(bendStrip(s, y), 1.);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uA, uPaper, uLeft, uRight, uBand, uFh, uFw, uStep, uRows, uCapW, uCapH;
+      uniform sampler2D uCaps;
+      uniform vec3 uGold, uBack;
+      varying vec2 vL;
+      varying float vTh;
+      ${DRUM}
+      float box(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
+      void main(){
+        float edgeY = uFh * .5 + uBand;
+        float ay = abs(vL.y);
+
+        // Sprocket holes, lit from behind like a projector gate.
+        float pitch = uBand * .84;
+        vec2 hp = vec2(mod(vL.x - uLeft, pitch) - pitch * .25, ay - (edgeY - uBand * .41));
+        float hd = box(hp, vec2(uBand * .21, uBand * .15), uBand * .05);
+        float hole = 1. - smoothstep(-.6, .6, hd / max(fwidth(hd), 1e-3) * .5);
+
+        vec3 col = vec3(.011, .0105, .013);
+        col += vec3(.05, .048, .055) * drumSheen(vTh) * smoothstep(edgeY, edgeY - uBand * .2, ay);
+        col += vec3(.025) * smoothstep(1.2, 0., abs(ay - edgeY + .6));
+
+        // Edge print under each frame.
+        float idx = floor((vL.x + uStep * .5) / uStep);
+        float lx = vL.x - (idx * uStep - uFw * .5) - 6.;
+        float cy = -(uFh * .5 + uBand * .22);
+        float v = (vL.y - (cy - uCapH * .5)) / uCapH;
+        if (idx >= 0. && idx < uRows && lx >= 0. && lx < uCapW && v >= 0. && v <= 1.) {
+          float t = texture2D(uCaps, vec2(lx / uCapW, 1. - (idx + 1. - v) / uRows)).a;
+          col = mix(col, uGold * .8, t * .9);
+        }
+
+        float flick = .92 + .08 * sin(vL.x * .013 + vTh * 9.);
+        col = mix(col, uBack * flick * (1. - uPaper), hole);
+        float ends = smoothstep(uLeft, uLeft + 2., vL.x) * (1. - smoothstep(uRight - 2., uRight, vL.x));
+        float a = uA * drumVis(vTh) * ends * mix(1., 1. - uPaper, hole);
+        gl_FragColor = vec4(col, a);
+      }
+    `
+  });
+
+  const frameGeometry = new THREE.PlaneGeometry(1, 1, 40, 1);
+  const makeFrameMaterial = () => new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      ...shared,
+      ...reelU,
+      uS: { value: 0 },
+      uSize: { value: new THREE.Vector2(1, 1) },
+      uMap: { value: null },
+      uMedia: { value: 16 / 9 },
+      uContain: { value: 0 },
+      uHas: { value: 0 },
+      uDecode: { value: 0 },
+      uFocus: { value: 0 }
+    },
+    vertexShader: /* glsl */ `
+      ${BEND}
+      uniform float uS;
+      uniform vec2 uSize;
+      varying vec2 vUv;
+      void main(){
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(bendStrip(uS + position.x * uSize.x, position.y * uSize.y), 1.);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec2 uSize;
+      uniform float uA, uMedia, uContain, uHas, uFocus, uDecode;
+      varying vec2 vUv;
+      varying float vTh;
+      ${DRUM}
+      void main(){
+        vec2 p = (vUv - .5) * uSize;
+        vec2 q = abs(p) - (uSize * .5 - 4.);
+        float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - 4.;
+        float mask = 1. - smoothstep(-.5, .5, d / max(fwidth(d), 1e-3));
+
+        // object-fit: cover, or contain for the portrait clips.
+        vec2 uv = vUv - .5;
+        float ratio = uMedia / (uSize.x / uSize.y);
+        if (uContain > .5) { if (ratio > 1.) uv.y *= ratio; else uv.x /= ratio; }
+        else { if (ratio > 1.) uv.x /= ratio; else uv.y *= ratio; }
+        uv += .5;
+        float inside = step(0., uv.x) * step(uv.x, 1.) * step(0., uv.y) * step(uv.y, 1.);
+        vec3 tex = texture2D(uMap, clamp(uv, 0., 1.)).rgb;
+        // Video textures arrive sRGB-encoded; the portrait canvas is already linear.
+        if (uDecode > .5) tex = mix(tex / 12.92, pow((tex + .055) / 1.055, vec3(2.4)), step(.04045, tex));
+        // Peak just under the bloom threshold: bright UI clips stay crisp, not haloed.
+        vec3 col = mix(vec3(.007, .007, .009), tex * .86, inside * uHas);
+
+        // The clip in the gate is lit; the rest wait in the dark.
+        col *= mix(.2, 1., uFocus);
+        col *= mix(.15, 1., smoothstep(.05, 1., cos(vTh)));
+        col += vec3(.8, .84, 1.) * drumSheen(vTh) * .05;
+        gl_FragColor = vec4(col, mask * uA * drumVis(vTh));
+      }
+    `
+  });
+
+  // Media textures are made once per element and kept across rebuilds.
+  const mediaTextures = new Map();
+  const mediaFor = (el) => {
+    let entry = mediaTextures.get(el);
+    if (entry) return entry;
+    if (el.tagName === "VIDEO") {
+      entry = { video: el, texture: new THREE.VideoTexture(el), last: -1, ready: false };
+    } else {
+      const canvas = document.createElement("canvas");
+      entry = { img: el, canvas, texture: new THREE.CanvasTexture(canvas), ready: false };
+    }
+    entry.texture.colorSpace = THREE.SRGBColorSpace;
+    entry.texture.minFilter = THREE.LinearFilter;
+    entry.texture.generateMipmaps = false;
+    mediaTextures.set(el, entry);
+    return entry;
+  };
+  const refreshMedia = (entry) => {
+    if (entry.video) {
+      const video = entry.video;
+      if (video.readyState < 2) return;
+      if (!entry.ready || (!video.paused && video.currentTime !== entry.last)) {
+        entry.last = video.currentTime;
+        entry.texture.needsUpdate = true;
+        entry.ready = true;
+      }
+    } else if (!entry.ready && entry.img.complete && entry.img.naturalWidth) {
+      // The portrait is huge; a 1600px copy is plenty for one frame.
+      const { img, canvas } = entry;
+      canvas.width = 1600;
+      canvas.height = Math.round(1600 * img.naturalHeight / img.naturalWidth);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      entry.texture.needsUpdate = true;
+      entry.ready = true;
+    }
+  };
+  const mediaAspect = (entry, fallback) => {
+    if (entry.video) return entry.video.videoWidth ? entry.video.videoWidth / entry.video.videoHeight : fallback;
+    return entry.canvas.width > 300 ? entry.canvas.width / entry.canvas.height : fallback;
+  };
+
+  let reel = null;
+  let captionTexture = null;
+  const setReel = ({ items, centres, fw, fh, band, left, right, captions, R }) => {
+    if (reel) {
+      reelRig.remove(reel.band);
+      reel.band.geometry.dispose();
+      reel.frames.forEach((item) => { reelRig.remove(item.mesh); item.mesh.material.dispose(); });
+    }
+    const step = centres.length > 1 ? centres[1] - centres[0] : fw;
+
+    // Edge-print captions, one row each, drawn once into an atlas.
+    const fontPx = 26;
+    const rowH = 40;
+    const atlas = document.createElement("canvas");
+    atlas.width = 1024;
+    atlas.height = rowH * captions.length;
+    const g = atlas.getContext("2d");
+    g.fillStyle = "#fff";
+    g.textBaseline = "middle";
+    g.font = `500 ${fontPx}px ${getComputedStyle(document.body).fontFamily || "sans-serif"}`;
+    if ("letterSpacing" in g) g.letterSpacing = fontPx * .14 + "px";
+    captions.forEach((text, index) => g.fillText(text, 2, index * rowH + rowH / 2 + 1));
+    captionTexture?.dispose();
+    captionTexture = new THREE.CanvasTexture(atlas);
+    captionTexture.anisotropy = 4;
+    const capFont = Math.max(8, band * .21);
+
+    const length = right - left;
+    const bandMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, Math.min(1400, Math.ceil(length / 22)), 1), bandMaterial);
+    bandMesh.frustumCulled = false;
+    bandMesh.renderOrder = 3;
+    reelRig.add(bandMesh);
+    const bu = bandMaterial.uniforms;
+    bu.uMid.value = (left + right) / 2;
+    bu.uLen.value = length;
+    bu.uHalf.value = fh / 2 + band;
+    bu.uLeft.value = left;
+    bu.uRight.value = right;
+    bu.uBand.value = band;
+    bu.uFh.value = fh;
+    bu.uFw.value = fw;
+    bu.uStep.value = step;
+    bu.uRows.value = captions.length;
+    bu.uCapW.value = atlas.width * capFont / fontPx;
+    bu.uCapH.value = rowH * capFont / fontPx;
+    bu.uCaps.value = captionTexture;
+
+    const frames = items.map((item, index) => {
+      const material = makeFrameMaterial();
+      const mesh = new THREE.Mesh(frameGeometry, material);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4;
+      const entry = mediaFor(item.el);
+      material.uniforms.uS.value = centres[index];
+      material.uniforms.uSize.value.set(fw, fh);
+      material.uniforms.uMap.value = entry.texture;
+      material.uniforms.uContain.value = item.contain ? 1 : 0;
+      material.uniforms.uDecode.value = entry.video ? 1 : 0;
+      reelRig.add(mesh);
+      return { mesh, entry, centre: centres[index] };
+    });
+    reel = { band: bandMesh, frames, fw, fh, step, R };
+  };
+
+  // The room takes its colour from whatever is in the gate.
+  const tintCanvas = document.createElement("canvas");
+  tintCanvas.width = tintCanvas.height = 6;
+  const tintContext = tintCanvas.getContext("2d", { willReadFrequently: true });
+  const tintNow = color(BLUE);
+  const tintGoal = color(BLUE);
+  const blue = color(BLUE);
+  let tintTick = 0;
+  const sampleTint = (entry) => {
+    try {
+      tintContext.drawImage(entry.video || entry.canvas, 0, 0, 6, 6);
+      const data = tintContext.getImageData(0, 0, 6, 6).data;
+      let r = 0, g = 0, b = 0;
+      for (let i = 0; i < data.length; i += 4) { r += data[i]; g += data[i + 1]; b += data[i + 2]; }
+      const n = data.length / 4 * 255;
+      r /= n; g /= n; b /= n;
+      const top = Math.max(r, g, b, .05);
+      tintGoal.setRGB(r / top, g / top, b / top, THREE.SRGBColorSpace).lerp(blue, .45);
+    } catch {
+      // A frame that can't be read just keeps the last colour.
+    }
+  };
+
   // A light that follows the cursor, for highlights on the ball.
   const cursorLight = new THREE.PointLight(0xdfe4ff, .45, 0, 0);
   camera.add(cursorLight);
@@ -690,6 +988,43 @@ export function createStageGL(canvas) {
     dustMaterial.uniforms.uA.value = p.dust * (1 - p.paper);
     dust.visible = dustMaterial.uniforms.uA.value > .002;
 
+    // Reel: roll the strip round the drum, light the clip in the gate.
+    const reelOn = !!reel && p.reelA > .002;
+    reelRig.visible = reelOn;
+    if (reelOn) {
+      const v = p.reelVel;
+      const k = p.reelBend * (1 + Math.abs(v) * .4) / reel.R;
+      reelU.uOffset.value = p.reelX;
+      reelU.uBend.value = k;
+      reelU.uA.value = p.reelA;
+      reelU.uPaper.value = p.paper;
+      reelRig.position.set(0, 0, -D);
+      reelRig.rotation.set(p.reelBend * .07 - py * .02 * p.reelBend, -v * .08 + px * .03 * p.reelBend, -p.reelBend * .014);
+      let lit = null;
+      let litFocus = .4;
+      reel.frames.forEach((item) => {
+        const x = Math.abs(item.centre - p.reelX);
+        const visible = x - reel.fw / 2 < W * .8 && x * k - reel.fw / 2 * k < 1.55;
+        item.mesh.visible = visible;
+        if (!visible) return;
+        const u = item.mesh.material.uniforms;
+        const focus = 1 - THREE.MathUtils.smoothstep(x / reel.step, .1, .75);
+        refreshMedia(item.entry);
+        u.uFocus.value = focus;
+        u.uHas.value = item.entry.ready ? 1 : 0;
+        u.uMedia.value = mediaAspect(item.entry, reel.fw / reel.fh);
+        if (item.entry.ready && focus > litFocus) { lit = item.entry; litFocus = focus; }
+      });
+      if (lit && ++tintTick % 6 === 0) sampleTint(lit);
+    }
+    tintNow.lerp(tintGoal, .045);
+    const tintA = p.tint * (1 - p.paper);
+    bgU.uTint.value.copy(tintNow);
+    bgU.uTintA.value = tintA;
+    floorMaterial.uniforms.uTint.value.copy(tintNow);
+    floorMaterial.uniforms.uTintA.value = tintA;
+    floorMaterial.uniforms.uTintZ.value = D;
+
     tmp.set((pointer.sx - .5) * W * 1.4 - W * .3, (.5 - pointer.sy) * H * 1.4 + H * .4, -D * .3);
     cursorLight.position.copy(tmp);
 
@@ -705,6 +1040,7 @@ export function createStageGL(canvas) {
   return {
     p,
     layout,
+    setReel,
     setPointer,
     pause: (value) => { running = !value; },
     dispose() {
@@ -718,6 +1054,8 @@ export function createStageGL(canvas) {
           material?.dispose();
         });
       });
+      mediaTextures.forEach((entry) => entry.texture.dispose());
+      captionTexture?.dispose();
       envTarget.dispose();
       target.dispose();
       composer.dispose();

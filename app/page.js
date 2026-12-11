@@ -146,6 +146,7 @@ export default function Home() {
   const [chapter, setChapter] = useState("top");
   const [activeWork, setActiveWork] = useState(-1);
   const [shownWork, setShownWork] = useState(0);
+  const [clip, setClip] = useState(-1);
 
   useEffect(() => {
     if (activeWork >= 0) setShownWork(activeWork);
@@ -161,6 +162,7 @@ export default function Home() {
     let built = { w: 0, h: 0 };
     let chapterNow = "";
     let workNow = -2;
+    let clipNow = -2;
     let polaroidsPlaying = false;
 
     const gl = glRef.current ? createStageGL(glRef.current) : null;
@@ -285,6 +287,20 @@ export default function Home() {
         const panTo = (element) => -(centre(element) - origin);
         const frameCentres = frames.map((frame) => centre(frame) - origin);
         const sleeveCentres = sleeves.map((element) => centre(element) - origin);
+        const frameStep = frameCentres.length > 1 ? frameCentres[1] - frameCentres[0] : fw;
+
+        // The GL drum draws the strip; the DOM one stays for layout and fallback.
+        gl?.setReel({
+          items: frames.map((frame) => ({ el: frame.querySelector("video, img"), contain: frame.classList.contains("is-portrait") })),
+          centres: frameCentres,
+          captions: frames.map((frame) => frame.querySelector("figcaption").textContent),
+          fw,
+          fh,
+          band: Math.max(18, fh * .12),
+          left: -fw / 2 - W * .7,
+          right: frameCentres[frameCentres.length - 1] + fw / 2 + W * .24,
+          R: Math.max(W * .62, fw * 1.3)
+        });
 
         // ---- Initial state ---------------------------------------------------
         gsap.set(conveyor, { yPercent: -50 });
@@ -337,25 +353,39 @@ export default function Home() {
           .set(photoImg, { transformOrigin: "50% 50%" }, t3)
           .to(photo, { "--hw": fw / 2 + "px", "--hh": fh / 2 + "px", "--rr": "4px", duration: 1 }, t3 + .15)
           .to(photoImg, { scale: fw / iw, duration: 1 }, t3 + .15)
-          .to(bg, { backgroundColor: PAPER, duration: .9 }, t3 + .3)
-          .to(P || {}, { paper: 1, bloom: 0, spots: .7, dust: 0, duration: .9 }, t3 + .3)
           .to(floor, { autoAlpha: 0, duration: .5 }, t3)
-          .to(".st-name-ink", { filter: "invert(0.88)", duration: .9 }, t3 + .3)
           .to(conveyor, { autoAlpha: 1, duration: .25 }, t3 + .95)
-          .set(photo, { autoAlpha: 0 }, t3 + 1.2)
-          .addLabel("gallery", t3 + 1.2);
+          .set(photo, { autoAlpha: 0 }, t3 + 1.2);
+        if (P) {
+          // The camera settles back towards the floor; the film forms round the
+          // portrait, then curls onto the drum.
+          tl.to(P, { pitch: .1, floorH: .26, glow: .5, spots: .45, dust: .3, bloom: .4, tint: 1, duration: 1.2 }, t3 + .25)
+            .to(P, { reelA: 1, duration: .25 }, t3 + .95)
+            .to(P, { reelBend: 1, duration: .9 }, t3 + 1.2);
+        }
+        tl.addLabel("gallery", t3 + 1.75);
 
         // ---- 4. The belt: reel, then crate ----------------------------------
-        let t = t3 + 1.3;
+        let t = t3 + 1.6;
+        const reelStart = t;
         const galleryEnd = panTo(frames[frames.length - 1]);
         const galleryDuration = (frames.length - 1) * .32;
         tl.to(conveyor, { x: galleryEnd, duration: galleryDuration, ease: "none" }, t);
         t += galleryDuration;
         // Ease out of the reel's constant speed so the belt doesn't jolt.
+        const reelEnd = t;
         const speed = -galleryEnd / galleryDuration;
         const toCrate = galleryEnd - panTo(sleeves[0]);
         const crateDuration = gsap.utils.clamp(.8, 2.4, 2 * toCrate / speed);
         tl.to(conveyor, { x: panTo(sleeves[0]), duration: crateDuration, ease: "power2.out" }, t);
+        // Lights up for Side B: the film unrolls flat and runs off.
+        tl.to(bg, { backgroundColor: PAPER, duration: .9 }, t + .1)
+          .to(".st-name-ink", { filter: "invert(0.88)", duration: .9 }, t + .1);
+        if (P) {
+          tl.to(P, { reelBend: 0, duration: Math.min(1.1, crateDuration), ease: "power2.inOut" }, t)
+            .to(P, { paper: 1, bloom: 0, spots: .7, dust: 0, glow: 0, tint: 0, floorA: 0, pitch: .62, duration: .9 }, t + .1)
+            .to(P, { reelA: 0, duration: .2 }, t + crateDuration - .2);
+        }
         t += crateDuration;
         tl.addLabel("work", t);
         t += .5;
@@ -396,14 +426,15 @@ export default function Home() {
           .to(floor, { y: 0, autoAlpha: 1, duration: 1.1 }, tB + .3)
           .to(glow, { autoAlpha: 1, duration: .8 }, tB + .4)
           .to(disco, { y: -H * .11, duration: .9 }, tB + .3)
-          .to(P || {}, { pitch: .05, floorH: .16, glow: 1, duration: 1.2 }, tB + .2)
+          .to(P || {}, { pitch: .05, floorH: .16, glow: 1, floorA: 1, duration: 1.2 }, tB + .2)
           .to(P || {}, { discoY: -.11, rays: .85, spots: .7, duration: .9 }, tB + .3)
           .to(rays, { autoAlpha: .8, duration: .6 }, tB + .6)
           .fromTo(finale, { autoAlpha: 0, y: H * .12 }, { autoAlpha: 1, y: 0, duration: 1, ease: "power3.out", immediateRender: false }, tB + .6)
           .addLabel("contact", tB + 1.6)
           .to({}, { duration: .4 });
 
-        const galleryStart = tl.labels.gallery - .3;
+        const galleryStart = tl.labels.gallery - .7;
+        const reelBar = q(".st-reel-bar i")[0];
 
         // ---- Things that follow the playhead ---------------------------------
         const sync = () => {
@@ -421,10 +452,29 @@ export default function Home() {
           const beltX = gsap.getProperty(conveyor, "x");
           const beltLive = time > galleryStart && time < workEnd + .6;
 
+          if (P) P.reelX = -beltX;
           frames.forEach((frame, index) => {
-            const offset = frameCentres[index] + beltX;
-            setVideo(frame.querySelector("video"), beltLive && Math.abs(offset) < W / 2 + fw / 2);
+            const offset = Math.abs(frameCentres[index] + beltX);
+            const video = frame.querySelector("video");
+            // Load a little ahead so frames turning into view aren't blank.
+            if (video && beltLive && offset < frameStep * 2.6 && video.preload === "none") video.preload = "auto";
+            setVideo(video, beltLive && offset < Math.max(W / 2 + fw / 2, frameStep * 1.3));
           });
+
+          // Now-playing readout.
+          let nowPlaying = -1;
+          if (time > tl.labels.gallery - .35 && time < reelEnd + .15) {
+            let nearest = Infinity;
+            frameCentres.forEach((position, index) => {
+              const distance = Math.abs(position + beltX);
+              if (distance < nearest) { nearest = distance; nowPlaying = index; }
+            });
+          }
+          if (nowPlaying !== clipNow) {
+            clipNow = nowPlaying;
+            setClip(nowPlaying);
+          }
+          if (reelBar) gsap.set(reelBar, { scaleX: gsap.utils.clamp(0, 1, (time - reelStart) / (reelEnd - reelStart)) });
 
           let work = -1;
           if (beltLive && time > tl.labels.work - .6) {
@@ -452,9 +502,11 @@ export default function Home() {
           const time = tl.time();
           if (time < galleryStart || time > workEnd + 1) {
             if (lean.v !== 0) { lean.v = 0; gsap.set(conveyor, { rotationY: 0 }); }
+            if (P) P.reelVel = 0;
             return;
           }
           leanTo(gsap.utils.clamp(-11, 11, st.getVelocity() / 260));
+          if (P) P.reelVel = lean.v / 11;
           gsap.set(conveyor, {
             rotationY: lean.v,
             transformPerspective: Math.max(W, 1100) * 1.3,
@@ -626,6 +678,13 @@ export default function Home() {
                 </Link>
               ))}
             </div>
+          </div>
+
+          <div className={"st-reel-hud" + (clip >= 0 ? " is-visible" : "")} aria-hidden="true">
+            <p className="st-kicker">Side A · Motion reel</p>
+            <p className="st-reel-count"><b key={clip}>{String(Math.max(clip, 0)).padStart(2, "0")}</b><span>/ {reel.length}</span></p>
+            <p className="st-reel-title" key={"t" + clip}>{clip > 0 ? reel[clip - 1].title : "Portrait"}</p>
+            <span className="st-reel-bar"><i /></span>
           </div>
 
           <aside className={"st-caption" + (activeWork >= 0 ? " is-visible" : "")} aria-live="polite">
