@@ -4,8 +4,10 @@ import "./studio.css";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { gsap } from "gsap";
+import Lenis from "lenis";
 import { ScrollToPlugin, ScrollTrigger } from "gsap/all";
 import Turntable from "./components/Turntable";
+import { createStageGL } from "./components/StageGL";
 
 gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
 
@@ -139,6 +141,7 @@ function ChangeWord() {
 export default function Home() {
   const stageRef = useRef(null);
   const trackRef = useRef(null);
+  const glRef = useRef(null);
   const api = useRef({ jump: () => {} });
   const [chapter, setChapter] = useState("top");
   const [activeWork, setActiveWork] = useState(-1);
@@ -160,11 +163,28 @@ export default function Home() {
     let workNow = -2;
     let polaroidsPlaying = false;
 
+    const gl = glRef.current ? createStageGL(glRef.current) : null;
+    if (gl) stage.classList.add("has-gl");
+    if (gl && process.env.NODE_ENV !== "production") window.__stageGL = gl;
+
+    // Inertial scrolling; the native scroll position still drives everything.
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const lenis = calm ? null : new Lenis({ lerp: .09, wheelMultiplier: .9 });
+    const lenisTick = (time) => lenis?.raf(time * 1000);
+    if (lenis) {
+      lenis.on("scroll", ScrollTrigger.update);
+      gsap.ticker.add(lenisTick);
+      gsap.ticker.lagSmoothing(0);
+    }
+    const setScroll = (y) => (lenis ? lenis.scrollTo(y, { immediate: true, force: true }) : window.scrollTo(0, y));
+    let leanTick;
+
     const pointer = (event) => {
       stage.style.setProperty("--mx", event.clientX + "px");
       stage.style.setProperty("--my", event.clientY + "px");
+      gl?.setPointer(event.clientX / window.innerWidth, event.clientY / window.innerHeight);
     };
-    stage.addEventListener("pointermove", pointer);
+    window.addEventListener("pointermove", pointer, { passive: true });
 
     const offsetWithin = (element, ancestor) => {
       let left = 0;
@@ -188,11 +208,14 @@ export default function Home() {
 
     const build = () => {
       const progress = st ? st.progress : 0;
+      if (leanTick) gsap.ticker.remove(leanTick);
       ctx?.revert();
       const W = window.innerWidth;
       const H = window.innerHeight;
       built = { w: W, h: H };
       const narrow = W < 760;
+      const vsNow = Math.min(H * .58, W * .82);
+      gl?.layout({ W, H, vs: vsNow, narrow });
 
       ctx = gsap.context(() => {
         // ---- Sizes every chapter shares -------------------------------------
@@ -229,8 +252,10 @@ export default function Home() {
         const aboutLayer = q(".st-about")[0];
         const aboutHead = q(".st-about-head")[0];
         const cards = q(".st-polaroid");
+        gsap.set(cards, { transformPerspective: 900 });
         const finale = q(".st-finale")[0];
         const finaleInner = q(".st-finale-inner")[0];
+        const P = gl?.p;
 
         // Fit the finale (copy + turntable) inside one viewport.
         gsap.set(finaleInner, { scale: 1 });
@@ -284,6 +309,14 @@ export default function Home() {
           .to(glow, { autoAlpha: 0, duration: .8 }, t1)
           .fromTo(disco, { y: -H * .4 }, { y: 0, duration: 1, ease: "power2.out" }, t1 + .25)
           .to(photo, { "--hw": labelR + "px", "--hh": labelR + "px", "--rr": labelR + "px", duration: .45, ease: "power2.out" }, t1 + .8);
+        if (P) {
+          // The camera looks up: the floor falls away, the record comes forward.
+          tl.to(P, { pointer: 0, duration: .4 }, t1)
+            .to(P, { pitch: .62, glow: 0, duration: 1.2 }, t1)
+            .to(P, { recDepth: 1, recY: 0, recScale: 1, recTilt: 0, parallax: 0, duration: 1.1 }, t1 + .05)
+            .to(P, { discoY: 0, duration: 1, ease: "power2.out" }, t1 + .25)
+            .to(P, { spots: .9, rays: .4, dust: .6, duration: 1 }, t1 + .35);
+        }
 
         // ---- 2. Label opens into the portrait -------------------------------
         const t2 = t1 + 1.45;
@@ -292,6 +325,8 @@ export default function Home() {
           .to(vinyl, { scale: 1.6, autoAlpha: 0, duration: .8, ease: "power2.in" }, t2 + .15)
           .to(disco, { autoAlpha: 0, duration: .35 }, t2)
           .fromTo(shade, { autoAlpha: 0 }, { autoAlpha: 1, duration: .6 }, t2 + .55)
+          .to(P || {}, { recScale: 1.6, recA: 0, duration: .8, ease: "power2.in" }, t2 + .15)
+          .to(P || {}, { discoA: 0, rays: 0, spots: .25, dust: .15, duration: .4 }, t2)
           .fromTo(introLines, { autoAlpha: 0, y: 34 }, { autoAlpha: 1, y: 0, duration: .55, stagger: .1, ease: "power3.out" }, t2 + .7)
           .addLabel("intro", t2 + 1.3);
 
@@ -303,6 +338,7 @@ export default function Home() {
           .to(photo, { "--hw": fw / 2 + "px", "--hh": fh / 2 + "px", "--rr": "4px", duration: 1 }, t3 + .15)
           .to(photoImg, { scale: fw / iw, duration: 1 }, t3 + .15)
           .to(bg, { backgroundColor: PAPER, duration: .9 }, t3 + .3)
+          .to(P || {}, { paper: 1, bloom: 0, spots: .7, dust: 0, duration: .9 }, t3 + .3)
           .to(floor, { autoAlpha: 0, duration: .5 }, t3)
           .to(".st-name-ink", { filter: "invert(0.88)", duration: .9 }, t3 + .3)
           .to(conveyor, { autoAlpha: 1, duration: .25 }, t3 + .95)
@@ -333,6 +369,9 @@ export default function Home() {
         const tA = t;
         tl.to(conveyor, { x: "-=" + W * .8, autoAlpha: 0, duration: .9, ease: "power2.in" }, tA)
           .to(bg, { backgroundColor: INK, duration: .8 }, tA + .25)
+          .to(P || {}, { paper: 0, bloom: .95, spots: 1, duration: .8 }, tA + .25)
+          .fromTo(P || {}, { discoY: -.32, discoA: 0 }, { discoY: 0, discoA: 1, duration: .8, immediateRender: false }, tA + .45)
+          .to(P || {}, { rays: .55, dust: .7, duration: .7 }, tA + .9)
           .to(".st-name-ink", { filter: "invert(0)", duration: .8 }, tA + .25)
           .fromTo(disco, { autoAlpha: 0, y: -H * .3 }, { autoAlpha: 1, y: 0, duration: .8, immediateRender: false }, tA + .45)
           .fromTo(rays, { autoAlpha: 0, scaleY: .1 }, { autoAlpha: .5, scaleY: 1, duration: .7, immediateRender: false }, tA + .9)
@@ -341,8 +380,8 @@ export default function Home() {
         cards.forEach((card, index) => {
           const tilt = scatter[index][2];
           tl.fromTo(card,
-            { y: -H * 1.1 - (index % 3) * 60, rotation: tilt + (index % 2 ? 26 : -26) },
-            { y: 0, rotation: tilt, duration: .85, ease: "power3.out", immediateRender: false },
+            { y: -H * 1.1 - (index % 3) * 60, rotation: tilt + (index % 2 ? 26 : -26), rotationX: 55 + (index % 3) * 12, rotationY: index % 2 ? -28 : 24 },
+            { y: 0, rotation: tilt, rotationX: 0, rotationY: 0, duration: .85, ease: "power3.out", immediateRender: false },
             tA + .8 + index * .09);
         });
         const aboutLanded = tA + .8 + cards.length * .09 + .7;
@@ -351,12 +390,14 @@ export default function Home() {
         // ---- 6. Camera tilts down to the turntable ---------------------------
         const tB = aboutLanded + 1;
         cards.forEach((card, index) => {
-          tl.to(card, { y: H * 1.2, rotation: "+=" + (index % 2 ? 22 : -22), autoAlpha: 0, duration: .8, ease: "power2.in" }, tB + index * .04);
+          tl.to(card, { y: H * 1.2, rotation: "+=" + (index % 2 ? 22 : -22), rotationX: -50, autoAlpha: 0, duration: .8, ease: "power2.in" }, tB + index * .04);
         });
         tl.to(aboutHead, { autoAlpha: 0, y: -30, duration: .5 }, tB)
           .to(floor, { y: 0, autoAlpha: 1, duration: 1.1 }, tB + .3)
           .to(glow, { autoAlpha: 1, duration: .8 }, tB + .4)
           .to(disco, { y: -H * .11, duration: .9 }, tB + .3)
+          .to(P || {}, { pitch: .05, floorH: .16, glow: 1, duration: 1.2 }, tB + .2)
+          .to(P || {}, { discoY: -.11, rays: .85, spots: .7, duration: .9 }, tB + .3)
           .to(rays, { autoAlpha: .8, duration: .6 }, tB + .6)
           .fromTo(finale, { autoAlpha: 0, y: H * .12 }, { autoAlpha: 1, y: 0, duration: 1, ease: "power3.out", immediateRender: false }, tB + .6)
           .addLabel("contact", tB + 1.6)
@@ -404,13 +445,31 @@ export default function Home() {
         };
         tl.eventCallback("onUpdate", sync);
 
+        // The belt swings in depth with scroll speed, and settles when you stop.
+        const lean = { v: 0 };
+        const leanTo = gsap.quickTo(lean, "v", { duration: .7, ease: "power3.out" });
+        leanTick = () => {
+          const time = tl.time();
+          if (time < galleryStart || time > workEnd + 1) {
+            if (lean.v !== 0) { lean.v = 0; gsap.set(conveyor, { rotationY: 0 }); }
+            return;
+          }
+          leanTo(gsap.utils.clamp(-11, 11, st.getVelocity() / 260));
+          gsap.set(conveyor, {
+            rotationY: lean.v,
+            transformPerspective: Math.max(W, 1100) * 1.3,
+            transformOrigin: (fw / 2 - gsap.getProperty(conveyor, "x")) + "px 50%"
+          });
+        };
+        gsap.ticker.add(leanTick);
+
         const unit = H * .95;
         st = ScrollTrigger.create({
           trigger: track,
           start: "top top",
           end: "+=" + tl.duration() * unit,
           pin: true,
-          scrub: .9,
+          scrub: lenis ? .55 : .9,
           animation: tl
         });
 
@@ -418,7 +477,9 @@ export default function Home() {
           const label = tl.labels[id] ?? 0;
           const y = st.start + (label / tl.duration()) * (st.end - st.start);
           const distance = Math.abs(window.scrollY - y) / H;
-          gsap.to(window, { scrollTo: { y, autoKill: false }, duration: gsap.utils.clamp(.8, 2.6, distance * .12), ease: "power2.inOut" });
+          const duration = gsap.utils.clamp(.8, 2.6, distance * .12);
+          if (lenis) lenis.scrollTo(y, { duration, force: true, easing: (t) => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2) });
+          else gsap.to(window, { scrollTo: { y, autoKill: false }, duration, ease: "power2.inOut" });
         };
 
         sync();
@@ -426,7 +487,7 @@ export default function Home() {
 
       ScrollTrigger.refresh();
       if (progress > 0) {
-        window.scrollTo(0, st.start + progress * (st.end - st.start));
+        setScroll(st.start + progress * (st.end - st.start));
         tl.progress(progress);
       }
       stage.classList.add("is-ready");
@@ -454,8 +515,13 @@ export default function Home() {
     return () => {
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", resize);
-      stage.removeEventListener("pointermove", pointer);
+      window.removeEventListener("pointermove", pointer);
+      if (leanTick) gsap.ticker.remove(leanTick);
+      gsap.ticker.remove(lenisTick);
+      lenis?.destroy();
       ctx?.revert();
+      gl?.dispose();
+      stage.classList.remove("has-gl");
     };
   }, []);
 
@@ -487,6 +553,7 @@ export default function Home() {
       <div className="st-track" ref={trackRef}>
         <div className="st-stage" ref={stageRef}>
           <div className="st-bg" aria-hidden="true"><div className="st-bg-glow" /></div>
+          <canvas className="st-gl" ref={glRef} aria-hidden="true" />
           <div className="st-pointer-light" aria-hidden="true" />
 
           <div className="st-rays" aria-hidden="true" />

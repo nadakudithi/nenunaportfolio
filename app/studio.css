@@ -168,3 +168,14 @@ html:has(.studio) { scroll-behavior:auto; }
   .st-finale-copy h2 { font-size:clamp(30px,8.4vw,44px); }
   .st-links { gap:14px; padding:0 20px; }
 }
+
+/* ---- WebGL layer ------------------------------------------------------------
+   One canvas paints the room: background, floor, record, mirror ball, beams.
+   The DOM versions above stay as the fallback when WebGL is unavailable. */
+.st-gl { position:absolute; z-index:1; inset:0; width:100%; height:100%; display:block; pointer-events:none; }
+.has-gl .st-bg-glow,
+.has-gl .st-pointer-light,
+.has-gl .st-rays,
+.has-gl .st-disco,
+.has-gl .st-vinyl,
+.has-gl .st-floor { display:none; }
