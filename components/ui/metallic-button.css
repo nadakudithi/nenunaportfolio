@@ -1,0 +1,37 @@
+/* MetallicButton: plain-CSS port of the original Tailwind classes.
+   Size comes from --mb-w / --mb-h: defaults here, overridable from a parent
+   class or the width / height props. */
+.mb { --mb-w:142px; --mb-h:46px; position:relative; display:inline-block; flex:none; --mb-settle:all .8s cubic-bezier(.34,1.56,.64,1); --mb-shadow:box-shadow .15s cubic-bezier(.4,0,.2,1); }
+.mb-icon { --mb-w:46px; }
+.mb-persp { perspective:1000px; perspective-origin:50% 50%; }
+.mb-shell { position:relative; width:var(--mb-w); height:var(--mb-h); transform-style:preserve-3d; }
+
+.mb-label { pointer-events:none; position:absolute; inset:0; z-index:30; display:flex; align-items:center; justify-content:center; gap:6px; translate:0 0 20px; transform-style:preserve-3d; color:#fff; }
+.mb-label span { font-size:14px; font-weight:400; white-space:nowrap; text-shadow:0 1px 2px rgba(0,0,0,.5); transition:var(--mb-settle); }
+.mb-label svg { filter:drop-shadow(0 1px 2px rgba(0,0,0,.5)); transition:var(--mb-settle); }
+
+.mb-layer { position:absolute; inset:0; transform-style:preserve-3d; transition:var(--mb-settle); }
+.mb-layer-face { z-index:20; translate:0 0 10px; }
+.mb-layer-rim { z-index:10; translate:0 0 0; }
+.mb.is-pressed .mb-layer-face { translate:0 1px 10px; scale:.98; }
+.mb.is-pressed .mb-layer-rim { translate:0 1px 0; scale:.98; }
+
+.mb-face { width:calc(100% - 4px); height:calc(100% - 4px); margin:2px; border-radius:999px; background:linear-gradient(180deg,#202020 0%,#000 100%); transition:var(--mb-shadow); }
+.mb.is-pressed .mb-face { box-shadow:inset 0 2px 4px rgba(0,0,0,.4), inset 0 1px 2px rgba(0,0,0,.3); }
+
+.mb-rim { width:100%; height:100%; border-radius:999px; transition:var(--mb-shadow);
+  box-shadow:0 0 0 1px rgba(0,0,0,.3), 0 36px 14px 0 rgba(0,0,0,.02), 0 20px 12px 0 rgba(0,0,0,.08), 0 9px 9px 0 rgba(0,0,0,.12), 0 2px 5px 0 rgba(0,0,0,.15); }
+.mb.is-hovered .mb-rim { box-shadow:0 0 0 1px rgba(0,0,0,.4), 0 12px 6px 0 rgba(0,0,0,.05), 0 8px 5px 0 rgba(0,0,0,.1), 0 4px 4px 0 rgba(0,0,0,.15), 0 1px 2px 0 rgba(0,0,0,.2); }
+.mb.is-pressed .mb-rim { box-shadow:0 0 0 1px rgba(0,0,0,.5), 0 1px 2px 0 rgba(0,0,0,.3); }
+
+.mb-surface { position:relative; overflow:hidden; width:100%; height:100%; border-radius:999px; }
+.mb-surface canvas { position:absolute; top:0; left:0; display:block; width:100%; height:100%; border-radius:999px; }
+
+.mb-hit { position:absolute; inset:0; z-index:40; translate:0 0 25px; overflow:hidden; padding:0; border:none; border-radius:999px; background:transparent; cursor:pointer; outline:none; transform-style:preserve-3d; }
+.mb-hit:focus-visible { outline:2px solid #8c99f0; outline-offset:3px; }
+
+.mb-ripple { pointer-events:none; position:absolute; width:20px; height:20px; border-radius:50%; background:radial-gradient(circle,rgba(255,255,255,.4) 0%,rgba(255,255,255,0) 70%); animation:mb-ripple .6s ease-out; }
+@keyframes mb-ripple {
+  0% { transform:translate(-50%,-50%) scale(0); opacity:.6; }
+  100% { transform:translate(-50%,-50%) scale(4); opacity:0; }
+}

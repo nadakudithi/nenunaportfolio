@@ -1,6 +1,7 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft } from "@phosphor-icons/react";
 
 export default function CaseStudy() {
   const { slug } = useParams();
@@ -14,7 +15,7 @@ export default function CaseStudy() {
   };
   return (
     <main className="case dark">
-      <a href="/#work" onClick={goBack} className="case-back">← Back to work</a>
+      <a href="/#work" onClick={goBack} className="case-back"><ArrowLeft className="ph-i" aria-hidden="true" /> Back to work</a>
       <p className="eyebrow">Case study · In progress</p>
       <h1>{title}</h1>
       <div className="case-art"><span>Coming soon</span></div>

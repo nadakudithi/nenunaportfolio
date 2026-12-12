@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { gsap } from "gsap";
 import { Flip, Observer, ScrollToPlugin, ScrollTrigger } from "gsap/all";
-import { Play, SkipBack, SkipForward } from "@phosphor-icons/react";
+import { ArrowUp, BatteryHigh, CellSignalFull, Play, SkipBack, SkipForward, StarFour, WifiHigh } from "@phosphor-icons/react";
 import html2canvas from "html2canvas";
 
 gsap.registerPlugin(ScrollTrigger, Observer, Flip, ScrollToPlugin);
@@ -764,7 +764,7 @@ function Hero() {
       <div className="hero-copy">
         <div className="name-wrap">
           <h1 className="name-vector-heading"><span className="sr-only">Sri Harsha</span><img className="name-vector" src="/media/hero/name-vectorized.svg" alt="" /></h1>
-          <i className="spark s1">✦</i><i className="spark s2">✦</i><i className="spark s3">✦</i><i className="spark s4">✦</i><i className="spark s5">✦</i>
+          <i className="spark s1"><StarFour weight="fill" /></i><i className="spark s2"><StarFour weight="fill" /></i><i className="spark s3"><StarFour weight="fill" /></i><i className="spark s4"><StarFour weight="fill" /></i><i className="spark s5"><StarFour weight="fill" /></i>
         </div>
         <p className="subhead">Product Designer who can’t resist a good <button onPointerEnter={runChangeSequence} onPointerLeave={stopChangeSequence} className={`change interactive-word${changeGlitching ? " active" : ""}`}><span data-text={changeWord}>{changeWord}</span></button>.</p>
       </div>
@@ -1047,7 +1047,7 @@ function Intro() {
       <div className="intro-grain" aria-hidden="true" />
       <div className="intro-divider" aria-hidden="true" />
       <div className="intro-viewfinder" aria-hidden="true"><i /><i /><i /><i /></div>
-      <div className="intro-dust" aria-hidden="true"><i>✦</i><i>✦</i><i>✦</i><i>✦</i><i>✦</i></div>
+      <div className="intro-dust" aria-hidden="true"><i><StarFour weight="fill" /></i><i><StarFour weight="fill" /></i><i><StarFour weight="fill" /></i><i><StarFour weight="fill" /></i><i><StarFour weight="fill" /></i></div>
       <div className="intro-copy">
         <div className="intro-body">
           <p>A year at Credain, designing treasury and settlement products, flows where people are constantly deciding what to do with their money, and one unclear moment changes that decision. I focused on clarity: predictable systems, obvious next steps, less second-guessing.</p>
@@ -1623,7 +1623,7 @@ function Gallery() {
           <header className="section-head gallery-work-chrome"><span>02 / Selected work</span><span>{p.id} of {String(projects.length).padStart(2, "0")}</span></header>
           <div className="gallery-phone-target" ref={phoneTarget}>
             <div className="gallery-transition-ui" ref={transitionUi} style={{ "--player-accent": playerAccent, "--player-progress": playerProgress + "%", "--seek-angle": playerProgress * 3.6 + "deg" }}>
-              <div className="phone-status"><span>9:41</span><span>● ◒</span></div>
+              <div className="phone-status"><span>9:41</span><span className="phone-icons" aria-hidden="true"><CellSignalFull weight="fill" /><WifiHigh weight="bold" /><BatteryHigh weight="fill" /></span></div>
               <div className="player-kicker"><span>PORTFOLIO PLAYER</span><b>{p.id} / {String(projects.length).padStart(2, "0")}</b></div>
               <div className="phone-meta"><span>{p.sector}</span><strong>{p.title}</strong></div>
               <div className="player-readout"><p>{p.summary}</p></div>
@@ -1762,7 +1762,7 @@ function Work() {
       <div className="phone-stage" ref={phoneStage}>
         <img src="/media/work/hand-phone.png" alt="A hand holding a phone" />
         <div className="phone-ui" ref={phoneUi}>
-          <div className="phone-status"><span>9:41</span><span>● ◒</span></div>
+          <div className="phone-status"><span>9:41</span><span className="phone-icons" aria-hidden="true"><CellSignalFull weight="fill" /><WifiHigh weight="bold" /><BatteryHigh weight="fill" /></span></div>
           <div className="phone-label">NOW PLAYING</div>
           <Artwork key={p.id} {...p} />
           <div className="phone-meta"><strong>{p.title}</strong><span>{p.sector}</span></div>
@@ -2473,7 +2473,7 @@ function Contact() {
   return (
     <section className="contact dark" id="contact">
       <header className="section-head"><span>04 / Contact</span><span>Drop a record</span></header>
-      <div className="contact-copy"><p>Let’s make something worth replaying.</p><h2>Talk to me before<br />someone else hires me.</h2><div className="contact-links"><a href="mailto:nadakudithiharsha@gmail.com">nadakudithiharsha@gmail.com</a><a href="tel:+91863918062">+91 863918062</a><a href="https://www.linkedin.com/in/sriharshanmrs" target="_blank" rel="noreferrer">LinkedIn</a><a href="#top">Back to top ↑</a></div></div>
+      <div className="contact-copy"><p>Let’s make something worth replaying.</p><h2>Talk to me before<br />someone else hires me.</h2><div className="contact-links"><a href="mailto:nadakudithiharsha@gmail.com">nadakudithiharsha@gmail.com</a><a href="tel:+91863918062">+91 863918062</a><a href="https://www.linkedin.com/in/sriharshanmrs" target="_blank" rel="noreferrer">LinkedIn</a><a href="#top">Back to top <ArrowUp className="ph-i" aria-hidden="true" /></a></div></div>
       <div className="turntable">
         <div className="deck">
           <audio ref={audioRef} preload="metadata" onEnded={() => setPlaying(false)} />

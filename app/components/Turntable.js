@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { gsap } from "gsap";
 import { Flip } from "gsap/all";
+import { play, setCrackle } from "./sfx";
 
 gsap.registerPlugin(Flip);
 
@@ -11,15 +12,16 @@ const prefersReducedMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export const records = [
-  { id: "instant-crush", title: "Instant Crush", art: "instant", cover: "/media/contact/instant-crush.jpg", audio: "/media/audio/instant-crush.mp3" },
-  { id: "avunu-nijam", title: "Avunu Nijam", art: "avunu", cover: "/media/contact/avunu-nijam.jpg", audio: "/media/audio/avunu-nijam.mp3" },
-  { id: "the-way-i-am", title: "The Way I Am", art: "way", cover: "/media/contact/the-way-i-am.jpg", audio: "/media/audio/the-way-i-am.mp3" },
-  { id: "in-the-end", title: "In the End", art: "end", cover: "/media/contact/in-the-end.jpg", audio: "/media/audio/in-the-end.mp3" }
+  { id: "instant-crush", title: "Instant Crush", tone: "#9fb4e8", art: "instant", cover: "/media/contact/instant-crush.jpg", audio: "/media/audio/instant-crush.mp3" },
+  { id: "avunu-nijam", title: "Avunu Nijam", tone: "#9cc98a", art: "avunu", cover: "/media/contact/avunu-nijam.jpg", audio: "/media/audio/avunu-nijam.mp3" },
+  { id: "the-way-i-am", title: "The Way I Am", tone: "#e0566a", art: "way", cover: "/media/contact/the-way-i-am.jpg", audio: "/media/audio/the-way-i-am.mp3" },
+  { id: "in-the-end", title: "In the End", tone: "#d6a76e", art: "end", cover: "/media/contact/in-the-end.jpg", audio: "/media/audio/in-the-end.mp3" }
 ];
 
-// The interactive deck from the classic Contact section: load a record,
-// drag the tonearm down to play, scratch the platter, turn the volume dial.
-export default function Turntable({ className = "" }) {
+// The interactive deck: load a record, drag the tonearm down (or press Start)
+// to play, scratch the platter, turn the volume dial. onMusic hears what's
+// playing (an analyser and the record's colour) so the room can dance to it.
+export default function Turntable({ className = "", onMusic }) {
   const [record, setRecord] = useState(null), [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(.72);
   const platterRef = useRef(null);
@@ -34,6 +36,41 @@ export default function Turntable({ className = "" }) {
   const volumeDrag = useRef({ active: false, startX: 0, startY: 0, startVolume: .72 });
   const scratchDrag = useRef({ active: false, angle: 0, pointerAngle: 0, wasPlaying: false });
   const drag = useRef({ active: false, angle: -12, startX: 0, startAngle: -12 });
+  const pendingPlay = useRef(false);
+  const audioGraph = useRef(null);
+  const onMusicRef = useRef(onMusic);
+  onMusicRef.current = onMusic;
+
+  // Route the deck through an analyser. Made on the first press (browsers only
+  // let audio start from a gesture); an element can only be wired up once.
+  const ensureAnalyser = () => {
+    const audio = audioRef.current;
+    const AudioContext = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+    if (!audio || !AudioContext) return null;
+    if (!audioGraph.current) {
+      try {
+        const context = new AudioContext();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = .72;
+        context.createMediaElementSource(audio).connect(analyser);
+        analyser.connect(context.destination);
+        audioGraph.current = { context, analyser };
+      } catch {
+        audioGraph.current = { context: null, analyser: null };
+      }
+    }
+    if (audioGraph.current.context?.state === "suspended") audioGraph.current.context.resume().catch(() => {});
+    return audioGraph.current.analyser;
+  };
+
+  useEffect(() => {
+    onMusicRef.current?.({
+      analyser: playing ? audioGraph.current?.analyser || null : null,
+      tone: record === null ? null : records[record].tone,
+      playing: playing && record !== null
+    });
+  }, [record, playing]);
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -68,14 +105,30 @@ export default function Turntable({ className = "" }) {
       }
     }
   }, [record, playing]);
+  // The needle drops and the surface crackles under the music; on stop the
+  // arm lifts and the motor winds down.
+  const wasPlaying = useRef(false);
+  useEffect(() => {
+    const on = playing && record !== null;
+    if (on !== wasPlaying.current) play(on ? "needle" : "stop");
+    wasPlaying.current = on;
+    setCrackle(on);
+  }, [record, playing]);
+  useEffect(() => () => setCrackle(false), []);
   useEffect(() => () => {
     const audio = audioRef.current;
+    onMusicRef.current?.({ analyser: null, tone: null, playing: false });
     if (!audio) return;
     gsap.killTweensOf(audio);
     audio.pause();
   }, []);
+  useEffect(() => () => {
+    audioGraph.current?.context?.close().catch(() => {});
+    audioGraph.current = null;
+  }, []);
   const setTurntableVolume = (value) => {
     const nextVolume = gsap.utils.clamp(0, 1, Number(value));
+    if (Math.round(nextVolume * 20) !== Math.round(volumeRef.current * 20)) play("detent");
     volumeRef.current = nextVolume;
     setVolume(nextVolume);
     const audio = audioRef.current;
@@ -101,6 +154,7 @@ export default function Turntable({ className = "" }) {
   };
   const beginScratch = (event) => {
     if (event.button !== 0 || loadedRecordRef.current === null || recordSwapLocked.current) return;
+    ensureAnalyser();
     const disc = platterSlotRef.current?.querySelector(".contact-disc");
     if (!disc) return;
     event.preventDefault();
@@ -176,7 +230,9 @@ export default function Turntable({ className = "" }) {
     if (!incomingDisc || !platterSlot) return;
 
     setPlaying(false);
+    play("pull");
     if (prefersReducedMotion()) {
+      play("land");
       if (outgoingDisc) {
         sleeveRefs.current[previousIndex]?.appendChild(outgoingDisc);
         gsap.set(outgoingDisc, { zIndex: 0, clearProps: "transform" });
@@ -185,6 +241,7 @@ export default function Turntable({ className = "" }) {
       gsap.set(incomingDisc, { zIndex: 2, clearProps: "transform" });
       loadedRecordRef.current = index;
       setRecord(index);
+      if (pendingPlay.current) { pendingPlay.current = false; setPlaying(true); }
       return;
     }
 
@@ -255,8 +312,10 @@ export default function Turntable({ className = "" }) {
           spin: -1,
           zIndex: 12,
           onComplete: () => {
+            play("land");
             gsap.set(incomingDisc, { zIndex: 2, clearProps: "transform" });
             recordSwapLocked.current = false;
+            if (pendingPlay.current) { pendingPlay.current = false; setPlaying(true); }
           }
         });
       }
@@ -277,7 +336,7 @@ export default function Turntable({ className = "" }) {
     event.currentTarget.releasePointerCapture?.(event.pointerId);
     const isDown = drag.current.angle > -5;
     drag.current.angle = isDown ? 22 : -12;
-    setPlaying(isDown);
+    setPlaying(isDown && loadedRecordRef.current !== null);
     if (prefersReducedMotion()) {
       tonearmRef.current.style.removeProperty("transform");
       return;
@@ -289,8 +348,23 @@ export default function Turntable({ className = "" }) {
       onComplete: () => tonearmRef.current.style.removeProperty("transform")
     });
   };
+  // Enter or Space on the tonearm: play or stop. With nothing on the platter
+  // it loads the first record and plays it once it lands.
+  const toggleStart = () => {
+    ensureAnalyser();
+    if (loadedRecordRef.current === null) {
+      pendingPlay.current = true;
+      loadRecord(0);
+      return;
+    }
+    if (recordSwapLocked.current) { pendingPlay.current = !pendingPlay.current; return; }
+    setPlaying((value) => !value);
+  };
+  const track = record === null ? null : records[record];
+
   return (
-      <div className={"turntable " + className}>
+      <div className={"turntable " + className + (track ? " has-record" : "") + (playing ? " is-playing" : "")} style={track ? { "--tone": track.tone } : undefined}>
+        <div className="tt-main">
         <div className="deck">
           <audio ref={audioRef} preload="metadata" onEnded={() => setPlaying(false)} />
           <div
@@ -307,7 +381,10 @@ export default function Turntable({ className = "" }) {
           <button
             ref={tonearmRef}
             className={"tonearm " + (playing ? "down" : "")}
+            data-sfx="own"
             onPointerDown={(event) => {
+              ensureAnalyser();
+              play("grab");
               const matrix = new DOMMatrixReadOnly(getComputedStyle(event.currentTarget).transform);
               const currentAngle = Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
               gsap.killTweensOf(event.currentTarget);
@@ -322,10 +399,10 @@ export default function Turntable({ className = "" }) {
             onPointerMove={moveTonearm}
             onPointerUp={releaseTonearm}
             onPointerCancel={releaseTonearm}
-            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setPlaying((v) => !v); }}
+            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleStart(); } }}
             aria-label={playing ? "Drag tonearm away to stop" : "Drag tonearm onto the record to play"}
           ><i /><b /></button>
-          <label className="volume-control" title={`Volume ${Math.round(volume * 100)}%`}>
+          <label className="volume-control" data-sfx="own" title={`Volume ${Math.round(volume * 100)}%`}>
             <span className="volume-dial" style={{ "--volume-angle": `${-135 + volume * 270}deg` }} aria-hidden="true"><i /></span>
             <input
               type="range"
@@ -349,7 +426,15 @@ export default function Turntable({ className = "" }) {
           </label>
           <div className="deck-brand">SH–01<br /><small>MANUAL DRIVE</small></div>
         </div>
-        <div className="record-row">{records.map((r, i) => <button key={r.id} data-track-id={r.id} className={record === i ? "selected" : ""} onClick={() => loadRecord(i)} aria-label={`Load ${r.title}`}><span className="sleeve" ref={(node) => { sleeveRefs.current[i] = node; }}><span className="sleeve-cover" style={{ backgroundImage: `url("${r.cover}")` }} aria-hidden="true" /><span className={"contact-disc contact-disc-" + r.art} style={{ "--disc-art": `url("${r.cover}")` }} data-home={r.id} ref={(node) => { discRefs.current[i] = node; }} aria-hidden="true"><i /></span></span><b>{String(i + 1).padStart(2, "0")}</b><em>{r.title}</em></button>)}</div>
+        <div className="deck-bar">
+          <i className="deck-led" aria-hidden="true" />
+          <p className="deck-readout" aria-live="polite">
+            <span>{playing ? "Now playing" : track ? track.title : "No record"}</span>
+            <b>{playing ? track.title : track ? "Drop the needle to play" : "Pick a record"}</b>
+          </p>
+        </div>
+        </div>
+        <div className="record-row" data-sfx="own" onPointerOver={(event) => { const button = event.target.closest?.("button"); if (button && !button.contains(event.relatedTarget) && event.pointerType === "mouse") play("sleeve"); }}>{records.map((r, i) => <button key={r.id} data-track-id={r.id} className={record === i ? "selected" : ""} onClick={() => { ensureAnalyser(); loadRecord(i); }} aria-label={`Load ${r.title}`}><span className="sleeve" ref={(node) => { sleeveRefs.current[i] = node; }}><span className="sleeve-cover" style={{ backgroundImage: `url("${r.cover}")` }} aria-hidden="true" /><span className={"contact-disc contact-disc-" + r.art} style={{ "--disc-art": `url("${r.cover}")` }} data-home={r.id} ref={(node) => { discRefs.current[i] = node; }} aria-hidden="true"><i /></span></span><b>{String(i + 1).padStart(2, "0")}</b><em>{r.title}</em></button>)}</div>
       </div>
   );
 }
