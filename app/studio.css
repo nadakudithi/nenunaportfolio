@@ -105,7 +105,6 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-me-box:after { content:""; position:absolute; inset:6%; border-radius:6px; background:color-mix(in srgb,var(--me) 22%,transparent); opacity:calc(sin(var(--lock) * 3.1416) * .9); }
 .st-me-tag { position:absolute; left:calc(100% + 18px); top:50%; display:flex; flex-direction:column; gap:4px; padding:12px 16px 13px; white-space:nowrap; border-radius:12px; background:linear-gradient(135deg,rgba(14,9,20,.8),rgba(10,7,14,.55)); border:1px solid color-mix(in srgb,var(--me) 40%,transparent); box-shadow:0 14px 40px rgba(0,0,0,.45),0 0 34px color-mix(in srgb,var(--me) 18%,transparent); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
 .st-me-tag:before { content:""; position:absolute; right:100%; top:50%; width:18px; height:1px; background:var(--me); box-shadow:0 0 8px var(--me); }
-.st-me-tag small { font-size:10px; letter-spacing:.22em; text-transform:uppercase; color:color-mix(in srgb,var(--me) 80%,#fff); }
 .st-me-tag b { font-size:clamp(20px,1.7vw,28px); font-weight:500; line-height:1.05; letter-spacing:-.01em; color:#fff; text-shadow:0 0 22px color-mix(in srgb,var(--me) 55%,transparent); }
 .st-me-tag em { font-style:normal; font-size:12px; color:#bdb3bb; }
 .st-me.is-below .st-me-tag { left:50%; top:calc(100% + 16px); align-items:center; }
@@ -131,6 +130,25 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-name-ghost.is-cyan { background:#5ff6ff; }
 .st-name-ghost.is-pink { background:#ff3d7f; }
 .st-name-tear img { display:block; width:100%; height:100%; filter:grayscale(1) contrast(1.5) brightness(1.25); }
+/* A giant wave crashing over it (NameSplash.js): a jolt, a wet shine that dries off, and the water's own layer. */
+.st-name-splash { position:absolute; z-index:2; pointer-events:none; }
+/* Waves splashing over the lens: over the hero, under the menu. */
+.st-lens { position:fixed; z-index:40; inset:0; width:100%; height:100%; pointer-events:none; }
+/* The giant rolling over the name (StageGL.js): the water nearer than the name. Over the hero, under the lens. */
+.st-wash { position:fixed; z-index:36; inset:0; width:100%; height:100%; pointer-events:none; visibility:hidden; }
+.st-wash.is-on { visibility:visible; }
+/* Lightning in the hero's rain (Shore.js): the whole page lights up for a moment. */
+.st-flash { position:fixed; z-index:41; inset:0; pointer-events:none; opacity:0; background:radial-gradient(130% 90% at 50% 15%, rgba(236,232,255,.95), rgba(176,164,255,.55) 55%, rgba(120,108,220,.3)); mix-blend-mode:screen; }
+/* The water drops themselves (Drops.js), on the lens and the name. */
+.st-drops { position:fixed; z-index:42; inset:0; width:100%; height:100%; pointer-events:none; visibility:hidden; }
+.st-drops.is-on { visibility:visible; }
+.st-name-ink.is-hit { animation:name-hit .9s cubic-bezier(.2,.7,.3,1) both; }
+/* The giant slamming into it from behind: shoved at us and up, a shudder, back. */
+.st-name-ink.is-crash { animation:name-crash 1.4s cubic-bezier(.2,.7,.3,1) both; }
+@keyframes name-crash { 0% { translate:0 0; scale:1; rotate:0deg; } 10% { translate:0 -1.8%; scale:1.045; rotate:-.5deg; } 24% { translate:.4% .6%; scale:.985; rotate:.35deg; } 40% { translate:-.3% -.4%; scale:1.012; rotate:-.2deg; } 58% { translate:.12% .15%; scale:.996; rotate:.08deg; } 78% { translate:0 0; scale:1.002; rotate:0deg; } 100% { translate:0 0; scale:1; rotate:0deg; } }
+.st-name-ink.is-wet img { animation:name-wet 7s ease-out both; }
+@keyframes name-hit { 0% { translate:0 0; } 9% { translate:0 -1.6%; } 28% { translate:0 .7%; } 50% { translate:0 -.35%; } 72% { translate:0 .12%; } 100% { translate:0 0; } }
+@keyframes name-wet { 0% { filter:grayscale(1) contrast(1.5) brightness(1.45); } 25% { filter:grayscale(1) contrast(1.42) brightness(1.28); } 100% { filter:grayscale(1) contrast(1.3) brightness(1.08); } }
 .st-name-ink.is-glitching { animation:name-jolt .42s steps(1, end) both; }
 .st-name-ink.is-glitching .st-name-ghost.is-cyan { animation:name-ghost-a .42s steps(1, end) both; }
 .st-name-ink.is-glitching .st-name-ghost.is-pink { animation:name-ghost-b .42s steps(1, end) both; }
@@ -211,6 +229,9 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-frame { position:relative; flex:none; width:var(--fw); height:var(--fh); margin:0; background:#121216; }
 .st-frame img,.st-frame video { display:block; width:100%; height:100%; object-fit:cover; border-radius:4px; background:#0a0a0d; }
 .st-frame.is-portrait video { object-fit:contain; }
+/* Several clips in one frame (page.js reel: collage). */
+.st-collage { display:grid; grid-template-columns:1fr 1fr; grid-auto-rows:1fr; gap:3px; width:100%; height:100%; }
+.st-collage video { min-width:0; min-height:0; }
 .st-frame figcaption { position:absolute; left:6px; top:calc(100% + var(--band) * .64); color:#d9a441; font-size:max(7px,calc(var(--band) * .2)); line-height:1; letter-spacing:.14em; white-space:nowrap; opacity:.85; }
 
 .st-crate-title { flex:none; margin:0 9vw 0 8vw; transform:translateY(-4vh); }

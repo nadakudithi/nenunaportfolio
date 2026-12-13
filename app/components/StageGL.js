@@ -147,7 +147,7 @@ function makeEnvironment(renderer) {
 }
 
 // scenery: "shore" (digital ocean and palms behind the name) or "record".
-export function createStageGL(canvas, { intro = "maze", scenery = intro === "trace" ? "record" : "shore" } = {}) {
+export function createStageGL(canvas, { intro = "maze", scenery = intro === "trace" ? "record" : "shore", onSplash, onWeather, nameShape } = {}) {
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
@@ -253,14 +253,16 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       uHorizon: { value: .44 },
       uTint: { value: color(BLUE) },
       uTintA: { value: 0 },
-      uNight: { value: 0 }
+      uNight: { value: 0 },
+      uStorm: { value: 0 },   // the hero's rain (Shore.js): an overcast
+      uFlash: { value: 0 }    // …and its lightning
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main(){ vUv = uv; gl_Position = vec4(position.xy, 1., 1.); }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uPaper, uGlow, uSpots, uPointerA, uHorizon, uTintA, uNight, uSongK;
+      uniform float uTime, uPaper, uGlow, uSpots, uPointerA, uHorizon, uTintA, uNight, uSongK, uStorm, uFlash;
       uniform vec2 uRes, uPointer;
       uniform vec3 uInk, uPaperC, uBlue, uRed, uTint, uSongC;
       varying vec2 vUv;
@@ -332,6 +334,10 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
 
         // Mirror-ball reflections: bright on ink, a soft warm dapple on paper.
         if (uSpots > .001) col += discoSpots(uv, aspect, mix(34., 18., uPaper)) * uSpots * mix(.09, .035, uPaper) * mix(vec3(1.), vec3(1., .93, .82), uPaper);
+
+        // Rain: a heavy overcast dims the sky; lightning lights it up.
+        col = mix(col, col * .5 + vec3(.008, .008, .014) * ink, uStorm * .85);
+        col += vec3(.42, .4, .62) * uFlash * (.3 + .7 * smoothstep(-.05, .2, uv.y - uHorizon)) * ink;
 
         // Vignette and grain.
         float v = length((uv - .5) * vec2(aspect * .8, 1.));
@@ -469,7 +475,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
   let peekHover = false;
 
   // ---- The digital shore (world space) ---------------------------------------
-  const shore = scenery === "shore" ? createShore({ calm, coarse }) : null;
+  const shore = scenery === "shore" ? createShore({ calm, coarse, camera, nameShape: () => nameShape?.(), onSplash: (event) => onSplash?.(event), onWeather: (event) => onWeather?.(event) }) : null;
   // The hero sky: 0 day (a sunset) … 1 night (a moonrise). setSky moves it to
   // the other over SKY_TIME seconds, in real time (not with the scroll).
   const SKY_TIME = calm ? 1.2 : 3.4;
@@ -2445,7 +2451,16 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       uContain: { value: 0 },
       uHas: { value: 0 },
       uDecode: { value: 0 },
-      uFocus: { value: 0 }
+      uFocus: { value: 0 },
+      // A collage: up to four clips in a grid of uGrid (columns, rows; 0: not
+      // a collage), uMap and uMap1…3 (each one's aspect in uCells, whether it
+      // has a frame yet in uCellHas), each fitted as uContain says.
+      uGrid: { value: new THREE.Vector2() },
+      uMap1: { value: null },
+      uMap2: { value: null },
+      uMap3: { value: null },
+      uCells: { value: new THREE.Vector4(16 / 9, 16 / 9, 16 / 9, 16 / 9) },
+      uCellHas: { value: new THREE.Vector4() }
     },
     vertexShader: /* glsl */ `
       ${BEND}
@@ -2458,9 +2473,11 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uMap;
+      uniform sampler2D uMap, uMap1, uMap2, uMap3;
       uniform vec2 uSize;
       uniform float uA, uMedia, uContain, uHas, uFocus, uDecode;
+      uniform vec2 uGrid;
+      uniform vec4 uCells, uCellHas;
       varying vec2 vUv;
       varying float vTh;
       ${DRUM}
@@ -2478,15 +2495,38 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
         uv += .5;
         float inside = step(0., uv.x) * step(uv.x, 1.) * step(0., uv.y) * step(uv.y, 1.);
         vec3 tex = texture2D(uMap, clamp(uv, 0., 1.)).rgb;
+        float has = inside * uHas;
+        if (uGrid.x > .5) {
+          // Which cell (left to right, then top to bottom), and where in it,
+          // with a thin gap between them.
+          float gap = 3.;
+          vec2 cell = (uSize - gap * (uGrid - 1.)) / uGrid;
+          vec2 px = vec2(vUv.x, 1. - vUv.y) * uSize;
+          vec2 at = clamp(floor(px / (cell + gap)), vec2(0.), uGrid - 1.);
+          vec2 local = (px - at * (cell + gap)) / cell;
+          float k = at.x + at.y * uGrid.x;
+          vec4 pick = vec4(step(k, .5), step(abs(k - 1.), .5), step(abs(k - 2.), .5), step(2.5, k));
+          vec2 cuv = local - .5;
+          float cr = dot(uCells, pick) / (cell.x / cell.y);
+          if (uContain > .5) { if (cr > 1.) cuv.y *= cr; else cuv.x /= cr; }
+          else { if (cr > 1.) cuv.x /= cr; else cuv.y *= cr; }
+          cuv = vec2(cuv.x, -cuv.y) + .5;
+          float fits = step(0., cuv.x) * step(cuv.x, 1.) * step(0., cuv.y) * step(cuv.y, 1.);
+          cuv = clamp(cuv, 0., 1.);
+          tex = texture2D(uMap, cuv).rgb * pick.x + texture2D(uMap1, cuv).rgb * pick.y
+              + texture2D(uMap2, cuv).rgb * pick.z + texture2D(uMap3, cuv).rgb * pick.w;
+          has = step(0., local.x) * step(local.x, 1.) * step(0., local.y) * step(local.y, 1.) * fits * dot(uCellHas, pick);
+        }
         // Video textures arrive sRGB-encoded; the portrait canvas is already linear.
         if (uDecode > .5) tex = mix(tex / 12.92, pow((tex + .055) / 1.055, vec3(2.4)), step(.04045, tex));
         // Peak just under the bloom threshold: bright UI clips stay crisp, not haloed.
-        vec3 col = mix(vec3(.007, .007, .009), tex * .86, inside * uHas);
+        vec3 col = mix(vec3(.007, .007, .009), tex * .86, has);
 
         // The clip in the gate is lit; the rest wait in the dark.
         col *= mix(.2, 1., uFocus);
         col *= mix(.15, 1., smoothstep(.05, 1., cos(vTh)));
-        col += vec3(1., .86, .8) * drumSheen(vTh) * .05;
+        // (Faint: any brighter and it greys out the clip under it.)
+        col += vec3(1., .86, .8) * drumSheen(vTh) * .016;
         gl_FragColor = vec4(col, mask * uA * drumVis(vTh));
       }
     `
@@ -2499,6 +2539,12 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     if (entry) return entry;
     if (el.tagName === "VIDEO") {
       entry = { video: el, texture: new THREE.VideoTexture(el), last: -1, ready: false };
+    } else if (el.tagName === "DIV") {
+      // A collage: its clips, each its own video texture, laid out in a grid
+      // by the frame's shader.
+      entry = { collage: [...el.querySelectorAll("video")].slice(0, 4).map(mediaFor), ready: false };
+      mediaTextures.set(el, entry);
+      return entry;
     } else {
       const canvas = document.createElement("canvas");
       entry = { img: el, canvas, texture: new THREE.CanvasTexture(canvas), ready: false };
@@ -2510,7 +2556,10 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     return entry;
   };
   const refreshMedia = (entry) => {
-    if (entry.video) {
+    if (entry.collage) {
+      entry.collage.forEach(refreshMedia);
+      entry.ready = entry.collage.some((clip) => clip.ready);
+    } else if (entry.video) {
       const video = entry.video;
       if (video.readyState < 2) return;
       if (!entry.ready || (!video.paused && video.currentTime !== entry.last)) {
@@ -2588,9 +2637,16 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       const entry = mediaFor(item.el);
       material.uniforms.uS.value = centres[index];
       material.uniforms.uSize.value.set(fw, fh);
-      material.uniforms.uMap.value = entry.texture;
-      material.uniforms.uContain.value = item.contain ? 1 : 0;
-      material.uniforms.uDecode.value = entry.video ? 1 : 0;
+      const u = material.uniforms;
+      if (entry.collage) {
+        const n = entry.collage.length;
+        u.uGrid.value.set(n > 1 ? 2 : 1, n > 2 ? 2 : 1);
+        [u.uMap, u.uMap1, u.uMap2, u.uMap3].forEach((slot, k) => { slot.value = (entry.collage[k] || entry.collage[0]).texture; });
+      } else {
+        u.uMap.value = entry.texture;
+      }
+      u.uContain.value = item.contain ? 1 : 0;
+      u.uDecode.value = entry.video || entry.collage ? 1 : 0;
       reelRig.add(mesh);
       return { mesh, entry, centre: centres[index] };
     });
@@ -2948,6 +3004,54 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
+  // ---- The wash: the giant rolling over the name --------------------------------
+  // The page draws the name over this whole canvas, so the water can't pass
+  // in front of it here. When a giant reaches it, a second, see-through
+  // canvas over the name draws just the water nearer than the name (and
+  // what it throws off the letters): Shore.js picks those out, on layer 1.
+  let wash = null;
+  if (shore && !calm) {
+    const washCanvas = document.createElement("canvas");
+    washCanvas.className = "st-wash";
+    washCanvas.setAttribute("aria-hidden", "true");
+    document.body.appendChild(washCanvas);
+    try {
+      const washRenderer = new THREE.WebGLRenderer({ canvas: washCanvas, antialias: false, alpha: true, premultipliedAlpha: true });
+      washRenderer.setPixelRatio(maxRatio);
+      washRenderer.toneMapping = THREE.NoToneMapping;
+      washRenderer.setClearColor(0x000000, 0);
+      const washTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+      const washComposer = new EffectComposer(washRenderer, washTarget);
+      const washCamera = new THREE.PerspectiveCamera();
+      washCamera.matrixAutoUpdate = false;
+      washCamera.matrixWorldAutoUpdate = false;
+      washCamera.layers.set(1);
+      washComposer.addPass(new RenderPass(scene, washCamera));
+      washComposer.addPass(new OutputPass());
+      wash = { canvas: washCanvas, renderer: washRenderer, composer: washComposer, camera: washCamera, shown: false };
+    } catch {
+      washCanvas.remove();
+    }
+  }
+  const drawWash = () => {
+    if (!wash) return;
+    const on = p.sea > .5 && p.pitch < .5 && shore.washOn();
+    if (on !== wash.shown) {
+      wash.shown = on;
+      wash.canvas.classList.toggle("is-on", on);
+      if (!on) wash.renderer.clear();
+    }
+    if (!on) return;
+    const c = wash.camera;
+    c.matrixWorld.copy(camera.matrixWorld);
+    c.matrixWorldInverse.copy(camera.matrixWorldInverse);
+    c.projectionMatrix.copy(camera.projectionMatrix);
+    c.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    shore.setOverlay(true, wash.renderer.domElement.height);
+    wash.composer.render();
+    shore.setOverlay(false);
+  };
+
   // ---- Layout ----------------------------------------------------------------
   const view = { W: 1, H: 1, D: 1, vs: 1, ball: 80, narrow: false };
   const pointer = { x: .5, y: .5, sx: .5, sy: .5 };
@@ -2970,6 +3074,10 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     camera.updateProjectionMatrix();
     renderer.setSize(W, H, false);
     composer.setSize(W, H);
+    if (wash) {
+      wash.renderer.setSize(W, H, false);
+      wash.composer.setSize(W, H);
+    }
     bloom.resolution.set(W, H);
     bgMaterial.uniforms.uRes.value.set(W, H);
     floor.scale.set(H * 60, H * 60, 1);
@@ -3218,6 +3326,9 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     floorMaterial.uniforms.uSpots.value = spots;
     floorMaterial.uniforms.uPool.value.set(0, -p.recDepth * D, p.recA);
     shore?.update(p.pitch < 1 ? p.sea : 0, dt, -p.floorH * H, sky);
+    const weather = shore?.weather();
+    bgU.uStorm.value = weather ? weather.rain * Math.min(1, p.sea) : 0;
+    bgU.uFlash.value = weather ? weather.flash * Math.min(1, p.sea) : 0;
 
     // Record: screen-space placement at any depth.
     const depth = p.recDepth * D;
@@ -3353,8 +3464,17 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
         if (focus > .5 || frameNo % 2 === 0) refreshMedia(item.entry);
         u.uFocus.value = focus;
         u.uHas.value = item.entry.ready ? 1 : 0;
-        u.uMedia.value = mediaAspect(item.entry, reel.fw / reel.fh);
-        if (item.entry.ready && focus > litFocus) { lit = item.entry; litFocus = focus; }
+        if (item.entry.collage) {
+          const cells = item.entry.collage;
+          const of = (k, get) => (cells[k] ? get(cells[k]) : 0);
+          u.uCells.value.set(...[0, 1, 2, 3].map((k) => of(k, (clip) => mediaAspect(clip, 16 / 9)) || 16 / 9));
+          u.uCellHas.value.set(...[0, 1, 2, 3].map((k) => of(k, (clip) => (clip.ready ? 1 : 0))));
+        } else {
+          u.uMedia.value = mediaAspect(item.entry, reel.fw / reel.fh);
+        }
+        // (A collage's colour is its first clip's.)
+        const tintFrom = item.entry.collage ? item.entry.collage.find((clip) => clip.ready) : item.entry;
+        if (tintFrom?.ready && focus > litFocus) { lit = tintFrom; litFocus = focus; }
       });
       if (lit && ++tintTick % 15 === 0) sampleTint(lit);
     }
@@ -3385,6 +3505,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     bloom.strength = p.bloom + pulse * .3;
     bloom.enabled = bloom.strength > .01;
     composer.render(dt);
+    drawWash();
   };
   raf = requestAnimationFrame(frame);
 
@@ -3410,6 +3531,9 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     setPointer,
     // Calls a breaker in on the hero ocean; false if there is none to call.
     surf: () => (shore && p.sea > .5 ? shore.summon() : false),
+    bigWave: () => (shore && p.sea > .5 ? shore.giant() : false),
+    rain: () => (shore ? shore.rainNow() : false),
+    strike: () => shore?.strike(),
     // Day or night over the hero sea; instant skips the sunset (or moonrise).
     setSky: (night, instant = false) => { skyTarget = night ? 1 : 0; if (instant) sky = skyTarget; },
     setJourney: (img) => journey.setImage(img),
@@ -3431,7 +3555,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
           material?.dispose();
         });
       });
-      mediaTextures.forEach((entry) => entry.texture.dispose());
+      mediaTextures.forEach((entry) => entry.texture?.dispose());
       captionTexture?.dispose();
       ringMaterial.uniforms.uMap.value?.dispose();
       coverCache.forEach((cover) => cover.texture.dispose());
@@ -3453,6 +3577,11 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       envTarget.dispose();
       target.dispose();
       composer.dispose();
+      if (wash) {
+        wash.composer.dispose();
+        wash.renderer.dispose();
+        wash.canvas.remove();
+      }
       renderer.dispose();
     }
   };

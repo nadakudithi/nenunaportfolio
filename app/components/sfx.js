@@ -356,6 +356,43 @@ const sounds = {
     hiss({ from: 900, to: 600, q: .6, attack: .35, release: 2.2, peak: .09, out });
     hiss({ filter: "highpass", from: 2600, to: 4200, attack: .3, release: 2.6, peak: .045, out });
   },
+  // A giant wave hitting the name: a heavy slap, a roar of spray, and the
+  // patter of drops raining back down.
+  drench: ({ level = 1 } = {}) => {
+    const out = bus(0, level);
+    tone({ from: 62, to: 27, attack: .01, release: 1.2, peak: .3, out });
+    hiss({ filter: "lowpass", from: 6500, to: 650, q: .4, attack: .01, release: 1.7, peak: .22, out });
+    hiss({ filter: "highpass", from: 3400, to: 5200, attack: .06, release: 2.4, peak: .06, out });
+    for (let i = 0; i < 16; i++) {
+      tone({ from: 900 + Math.random() * 1900, to: 380 + Math.random() * 420, at: .45 + Math.random() * 2.2, attack: .002, release: .05, peak: .012 + Math.random() * .016, out });
+    }
+  },
+  // A wave splashing up against us (the camera): a slap, a spray, and a few
+  // drops pattering on the glass.
+  splash: ({ level = 1 } = {}) => {
+    const out = bus(0, level);
+    tone({ from: 120, to: 48, attack: .005, release: .28, peak: .12, out });
+    hiss({ filter: "lowpass", from: 5200, to: 900, q: .5, attack: .008, release: .75, peak: .13, out });
+    hiss({ filter: "highpass", from: 3800, attack: .02, release: 1.1, peak: .03, out });
+    for (let i = 0; i < 6; i++) {
+      tone({ from: 1100 + Math.random() * 1500, to: 500 + Math.random() * 300, at: .25 + Math.random() * 1.1, attack: .002, release: .045, peak: .008 + Math.random() * .01, out });
+    }
+  },
+  // Thunder: a sharp crack if it's near, then a long rolling rumble, after
+  // the flash (`after` seconds: the further off, the later).
+  thunder: ({ level = 1, after = 1, near = .5, pan = 0 } = {}) => {
+    const out = bus(pan + (Math.random() - .5) * .6, level);
+    const at = after;
+    if (near > .45) {
+      hiss({ filter: "lowpass", from: 6000, to: 900, q: .4, at, attack: .004, release: .4, peak: .12 * near, out });
+      tone({ from: 90, to: 38, at, attack: .006, release: .6, peak: .2 * near, out });
+    }
+    tone({ from: 52, to: 29, at: at + .05, attack: .12, release: 2.8, peak: .2, out });
+    hiss({ filter: "lowpass", from: 460, to: 110, q: .5, at: at + .03, attack: .15, release: 3.6, peak: .3, out });
+    for (let i = 0; i < 4; i++) {
+      hiss({ filter: "lowpass", from: 260 + Math.random() * 320, to: 85, q: .6, at: at + .4 + i * (.45 + Math.random() * .6), attack: .2, release: 1.3 + Math.random() * 1.1, peak: .12 + Math.random() * .1, out });
+    }
+  },
   // The last of it closing out and rushing up the beach.
   wash: ({ level = 1 } = {}) => {
     const out = bus(0, level);
@@ -400,7 +437,7 @@ const sounds = {
 
 // Shortest gap between repeats of one sound, so fast scrolling or a jump
 // across the page doesn't machine-gun them.
-const gaps = { tiptoe: .3, bonk: .2, boing: .2, zip: .5, gull: .5, honk: .3, twitter: .4, whump: .4, grunt: 2, murmur: .9, chatter: .3, dusk: .4, dawn: .4, jingle: .12, twinkle: .15, swell: 2, crash: 1.2, wash: 1.2, thud: .06, reveal: 1.5, hover: .04, chapter: .3, frame: .07, flip: .08, sleeve: .09, glitch: .1, surf: 1.2, detent: .045, shutter: .6, party: 1.5 };
+const gaps = { thunder: 1.5, tiptoe: .3, bonk: .2, boing: .2, zip: .5, gull: .5, honk: .3, twitter: .4, whump: .4, grunt: 2, murmur: .9, chatter: .3, dusk: .4, dawn: .4, jingle: .12, twinkle: .15, swell: 2, crash: 1.2, wash: 1.2, thud: .06, reveal: 1.5, hover: .04, chapter: .3, frame: .07, flip: .08, sleeve: .09, glitch: .1, surf: 1.2, detent: .045, shutter: .6, party: 1.5 };
 const scrolled = new Set(["chapter", "frame", "flip", "shutter", "party", "thud", "reveal"]);
 
 export const play = (name, options) => {
@@ -414,6 +451,46 @@ export const play = (name, options) => {
 
 // Mute the scroll-driven sounds for a while (a jump across the page).
 export const hush = (ms) => { quietUntil = Math.max(quietUntil, performance.now() + ms); };
+
+// Rain: a steady hiss of it, its level (0…1) following the weather. Call it
+// every frame; it stops on its own at 0.
+let rainLoop = null;
+export const setRain = (level) => {
+  if (!context || !noise) return;
+  if (level > .01 && !rainLoop) {
+    if (context.state !== "running") return;
+    const source = context.createBufferSource();
+    source.buffer = noise;
+    source.loop = true;
+    source.playbackRate.value = .9;
+    const hissBand = context.createBiquadFilter();
+    hissBand.type = "bandpass";
+    hissBand.frequency.value = 3000;
+    hissBand.Q.value = .35;
+    const body = context.createBiquadFilter();
+    body.type = "lowpass";
+    body.frequency.value = 800;
+    const bodyLevel = context.createGain();
+    bodyLevel.gain.value = .6;
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    source.connect(hissBand).connect(gain);
+    source.connect(body).connect(bodyLevel).connect(gain);
+    gain.connect(master);
+    source.start();
+    rainLoop = { source, gain, level: 0 };
+  }
+  if (!rainLoop) return;
+  const now = context.currentTime;
+  if (Math.abs(level - rainLoop.level) > .01 || (level <= .01 && rainLoop.level > 0)) {
+    rainLoop.level = level <= .01 ? 0 : level;
+    rainLoop.gain.gain.setTargetAtTime(rainLoop.level * .055, now, .4);
+  }
+  if (rainLoop.level === 0 && rainLoop.gain.gain.value < .001) {
+    rainLoop.source.stop();
+    rainLoop = null;
+  }
+};
 
 // Vinyl surface noise under the music while a record plays.
 export const setCrackle = (on) => {

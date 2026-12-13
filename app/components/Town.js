@@ -9,16 +9,20 @@ import { ASPECT, PALETTE, palJS } from "./Journey";
   - It rises out of the ground as the camera closes in on the landed ball, in
     a ripple out from where it landed, and sinks back if you scroll back up.
   - Blocks of low buildings on a street grid (one draw call): dark facades with
-    lit windows and a neon line round each roof. Street lamps, red blinkers on
-    the tall ones and cars running the streets.
+    lit windows and a neon line round each roof. Street lamps and red blinkers
+    on the tall ones.
+  - Cars: little coloured cars (and taxis) driving the streets in their lane,
+    headlights on, turning this way or that at each junction.
   - It keeps the silhouette a mystery: the town stands right over the route
     until the ball is nearly there, then those buildings sink into the ground
     just ahead of it (and stay down behind it, leaving the road it made). It
     also parts round the ball as it passes and closes up again behind it.
-  - A landmark at each stop of the story, rising as the ball arrives: a glass
-    bank tower with a spinning coin (the job), a lighthouse sweeping its beam
-    (the mentor), a workshop with a turning gear and sparks (the shift) and a
-    launch pad whose rocket lifts off as the silhouette fills (now).
+  - A landmark at each stop of the story, rising as the ball arrives, each in
+    colour and lit: a glass bank tower with a share chart and a spinning coin
+    (the job), a red and white lighthouse on its rock sweeping a warm beam
+    (the mentor), a brick workshop with turning gears, sparks and smoke (the
+    shift) and a floodlit launch pad whose rocket lifts off as the silhouette
+    fills (now).
   - It all sinks away as the silhouette fills with shadow and the photo is
     revealed, so nothing stands on the picture.
 
@@ -66,39 +70,107 @@ const KEEP = /* glsl */ `
 `;
 
 // ---- Landmark materials --------------------------------------------------------
-// A dark facade with lit windows (win: share of windows lit) or neon bands
-// (stripe), in the stop's colour.
-function facadeMaterial(tint, uTime, { win = 0, stripe = 0 } = {}) {
+// A painted surface in the night light: a soft key light from one side, the
+// sky from above, and the stop's neon catching its edges (rim). Options: lit
+// windows (win: the share lit, in warm light and alt), bands of a second
+// colour up it (band, every bandH), brighter towards the top (grad) and a
+// glow of its own (emit).
+function paintMaterial(rgb, uTime, { win = 0, alt = [1, .78, .5], band = null, bandH = .012, rim = [0, 0, 0], grad = 0, emit = 0 } = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { uTint: { value: new THREE.Color(...tint) }, uTime, uWin: { value: win }, uStripe: { value: stripe } },
+    uniforms: {
+      uC: { value: new THREE.Color(...rgb) },
+      uB: { value: new THREE.Color(...(band || rgb)) },
+      uAlt: { value: new THREE.Color(...alt) },
+      uRim: { value: new THREE.Color(...rim) },
+      uTime,
+      uWin: { value: win },
+      uBandH: { value: bandH },
+      uGrad: { value: grad },
+      uEmit: { value: emit }
+    },
     vertexShader: /* glsl */ `
-      varying vec3 vP, vN;
-      void main(){ vP = position; vN = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }
+      varying vec3 vP, vN, vV, vVN;
+      void main(){
+        vP = position;
+        vN = normal;
+        vVN = normalMatrix * normal;
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        vV = mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 uTint;
-      uniform float uTime, uWin, uStripe;
-      varying vec3 vP, vN;
+      uniform vec3 uC, uB, uAlt, uRim;
+      uniform float uTime, uWin, uBandH, uGrad, uEmit;
+      varying vec3 vP, vN, vV, vVN;
       ${HASH}
       void main(){
         vec3 n = normalize(vN);
-        vec3 col = vec3(.003, .0025, .007);
-        if (uStripe > .5) col = mix(col, uTint * .6, step(.5, fract(vP.z / .012)));
+        vec3 base = mix(uC, uB, step(.5, fract(vP.z / uBandH)));
+        float key = max(0., dot(n, normalize(vec3(-.45, -.6, .65))));
+        vec3 col = base * (.1 + .42 * key + .14 * (.5 + .5 * n.z));
+        // (Only where the surface turns away from us.)
+        col += uRim * pow(1. - abs(dot(normalize(vVN), normalize(-vV))), 3.) * .5;
+        col *= 1. + uGrad * smoothstep(0., .1, vP.z);
         if (uWin > 0. && abs(n.z) < .5) {
           float u = abs(n.x) > abs(n.y) ? vP.y : vP.x;
           vec2 cell = vec2(u / .0036, vP.z / .0042);
           vec2 f = fract(cell);
           float win = step(.22, f.x) * step(f.x, .78) * step(.26, f.y) * step(f.y, .74);
           float rnd = hash2(floor(cell) + n.xy * 31.);
-          col += mix(vec3(1., .75, .45), uTint, step(.6, rnd)) * win * step(1. - uWin, rnd) * (.45 + .08 * sin(uTime * 2. + rnd * 30.));
+          vec3 lit = mix(vec3(1., .78, .5), uAlt, step(.55, hash2(floor(cell) + 7.)));
+          col = mix(col, lit * (.55 + .08 * sin(uTime * 2. + rnd * 30.)), win * step(1. - uWin, rnd));
         }
-        if (n.z > .5) col += uTint * .03;
+        col += base * uEmit;
         gl_FragColor = vec4(col, 1.);
       }
     `
   });
 }
 const glowMaterial = (rgb, k = 1.1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb).multiplyScalar(k) });
+// Hazard stripes round the launch pad (on a flat ring).
+function hazardMaterial() {
+  return new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec3 vP;
+      void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vP;
+      void main(){
+        float s = step(.5, fract(atan(vP.y, vP.x) / 6.2832 * 28.));
+        gl_FragColor = vec4(mix(vec3(.015, .012, .02), vec3(1., .66, .06) * .6, s), 1.);
+      }
+    `
+  });
+}
+// Additive light on a flat ring (r0…r1 round its centre): rings of foam
+// lapping out from the lighthouse's rock ("ripple"), or a glow on the
+// launch pad ("glow").
+function ringMaterial(rgb, uTime, r0, r1, mode) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uC: { value: new THREE.Color(...rgb) }, uTime, uO: { value: 1 } },
+    vertexShader: /* glsl */ `
+      varying vec3 vP;
+      void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uC;
+      uniform float uTime, uO;
+      varying vec3 vP;
+      void main(){
+        float r = clamp((length(vP.xy) - ${r0.toFixed(4)}) / ${(r1 - r0).toFixed(4)}, 0., 1.);
+        float a = ${mode === "ripple"
+          ? "pow(.5 + .5 * sin(r * 20. - uTime * 2.2), 4.) * (1. - r) * 1.1 + exp(-r * 10.) * .7"
+          : "(1. - r) * (1. - r) * .9"};
+        gl_FragColor = vec4(uC * a * uO, 1.);
+      }
+    `
+  });
+}
 // Additive light (a beam, a flame): fades along x (beam) or down z (flame).
 function lightMaterial(rgb, uTime, mode) {
   return new THREE.ShaderMaterial({
@@ -160,7 +232,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
     }
     return best;
   };
-  const FOOT = [.047, .031, .042, .037];   // each landmark's footprint radius
+  const FOOT = [.047, .036, .044, .038];   // each landmark's footprint radius
   const marks = stops.map((s, i) => {
     const p = route.at(s, new THREE.Vector3());
     const need = (FOOT[i] ?? .045) * S + .017 + .01;
@@ -183,7 +255,14 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
     return { s, at: new THREE.Vector3(best.x, best.y, 0), rig: new THREE.Group(), top: .08, foot: (FOOT[i] ?? .045) * S, clear: (FOOT[i] ?? .045) * S + .006 };
   });
   const kinds = ["bank", "lighthouse", "workshop", "pad"];
-  const parts = {};
+  const parts = { blinkers: [] };
+  // Colours the landmarks share.
+  const GOLD = [1, .74, .28];
+  const CYAN = [.3, .9, 1];
+  const MAGENTA = [1, .3, .75];
+  const GREEN = [.35, 1, .55];
+  const RED = [.92, .18, .2];
+  const WHITE = [.9, .9, .94];
   marks.forEach((mark, i) => {
     const tint = colors[i];
     const rig = mark.rig;
@@ -194,57 +273,152 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
       parent.add(mesh);
       return mesh;
     };
+    // A neon line round the top edge of a w × d block at height z.
+    const trim = (w, d, z, t, material, x = 0, y = 0) => {
+      add(box(w + t, t, t, z).translate(x, y - d / 2, 0), material);
+      add(box(w + t, t, t, z).translate(x, y + d / 2, 0), material);
+      add(box(t, d, t, z).translate(x - w / 2, y, 0), material);
+      add(box(t, d, t, z).translate(x + w / 2, y, 0), material);
+    };
+    // A red light that blinks (see update).
+    const blinker = (x, y, z, r = .0016) => {
+      const material = track(new THREE.MeshBasicMaterial({ color: new THREE.Color(...RED) }));
+      add(new THREE.SphereGeometry(r, 10, 6).translate(x, y, z), material);
+      parts.blinkers.push(material);
+    };
     const kind = kinds[i] || "bank";
     if (kind === "bank") {
-      // A glass bank tower on a podium, a neon crown, and a coin spinning above.
-      const face = track(facadeMaterial(tint, uTime, { win: .62 }));
+      // The job: a glass bank tower on a stone podium, gold neon at its
+      // corners and crown, a share chart ticking up on the podium, trees out
+      // front, and a coin spinning above it all.
+      const stone = track(paintMaterial([.26, .2, .34], uTime, { win: .85, alt: [1, .86, .55], rim: tint }));
+      const glass = track(paintMaterial([.05, .2, .62], uTime, { win: .7, alt: [.45, .9, 1], rim: CYAN, grad: .9 }));
       const neon = track(glowMaterial(tint, 1.15));
-      add(box(.075, .055, .012), face);
-      add(box(.034, .034, .085, .012), face);
+      const cyan = track(glowMaterial(CYAN, 1.1));
+      add(box(.075, .055, .012), stone);
+      trim(.075, .055, .012, .0012, cyan);
+      // The lobby, lit up, and its steps.
+      add(box(.022, .0016, .007, .001).translate(0, -.0279, 0), track(glowMaterial([1, .84, .55], 1.15)));
+      add(box(.028, .004, .0012).translate(0, -.0295, 0), stone);
+      add(box(.034, .034, .085, .012), glass);
       add(box(.037, .037, .003, .094), neon);
-      add(box(.026, .026, .01, .097), face);
+      add(box(.026, .026, .01, .097), glass);
+      trim(.026, .026, .107, .001, cyan);
       [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([x, y]) => add(box(.0018, .0018, .085, .012).translate(x * .0172, y * .0172, 0), neon));
+      // Its name up top, in magenta.
+      add(box(.018, .0012, .005, .099).translate(0, -.0136, 0), track(glowMaterial(MAGENTA, 1.2)));
       add(upright(new THREE.CylinderGeometry(.0012, .0012, .03, 6), .122), neon);
+      blinker(0, 0, .138);
+      // The chart: four bars in four colours (heights in update).
+      parts.bars = [GREEN, CYAN, GOLD, MAGENTA].map((c, k) => {
+        const bar = add(box(.0032, .0032, 1), track(glowMaterial(c, 1.05)));
+        bar.position.set(.0215 + k * .0042, -.008 + k * .0035, .012);
+        return bar;
+      });
+      // Two trees.
+      const leaves = track(paintMaterial([.18, .62, .36], uTime, { emit: .25, rim: GREEN }));
+      const trunk = track(paintMaterial([.3, .2, .14], uTime));
+      [[-.028, -.014], [-.026, .012]].forEach(([x, y]) => {
+        add(box(.0012, .0012, .006, .012).translate(x, y, 0), trunk);
+        add(new THREE.IcosahedronGeometry(.0052, 1).translate(x, y, .0215), leaves);
+      });
       const coin = new THREE.Group();
       coin.position.z = .15;
       rig.add(coin);
       add(new THREE.CylinderGeometry(.013, .013, .003, 32), track(glowMaterial([1, .78, .3], 1.1)), coin);
+      add(new THREE.CylinderGeometry(.0085, .0085, .0034, 32), track(glowMaterial([1, .6, .16], 1.15)), coin);
       add(new THREE.TorusGeometry(.0135, .0012, 8, 40).rotateX(Math.PI / 2), neon, coin);
       parts.coin = coin;
+      // A cyan halo round it, turning the other way.
+      const halo = new THREE.Group();
+      halo.position.z = .15;
+      halo.rotation.x = .5;
+      rig.add(halo);
+      add(new THREE.TorusGeometry(.021, .0007, 6, 60), cyan, halo);
+      parts.halo = halo;
       mark.top = .165;
     } else if (kind === "lighthouse") {
-      // A striped lighthouse on its rock, its lamp sweeping a beam over the town.
-      const dark = track(facadeMaterial(tint, uTime));
-      add(upright(new THREE.CylinderGeometry(.026, .03, .008, 24), .004), dark);
-      add(upright(new THREE.CylinderGeometry(.0095, .015, .07, 24), .043), track(facadeMaterial(tint, uTime, { stripe: 1 })));
+      // The mentor: a red and white lighthouse on its rock, the sea lapping
+      // round it, the keeper's cottage lit up beside it, its lamp sweeping a
+      // warm beam over the town.
+      const rock = track(paintMaterial([.13, .15, .2], uTime, { rim: tint }));
+      const boulder = track(paintMaterial([.24, .2, .22], uTime, { rim: tint }));
+      add(upright(new THREE.CylinderGeometry(.03, .034, .008, 24), .004), rock);
+      // Grass on top of it.
+      add(upright(new THREE.CylinderGeometry(.027, .029, .0016, 24), .0086), track(paintMaterial([.18, .5, .26], uTime, { rim: GREEN, emit: .12 })));
+      for (let k = 0; k < 7; k++) {
+        const a = k * 2.4 + .3;
+        const r = .03 + (k % 3) * .002;
+        add(new THREE.DodecahedronGeometry(.005 + (k % 3) * .0018).translate(Math.cos(a) * r, Math.sin(a) * r, .003), boulder);
+      }
+      add(new THREE.RingGeometry(.032, .085, 72, 1).translate(0, 0, .0025), track(ringMaterial([.25, .85, 1], uTime, .032, .085, "ripple")));
+      add(upright(new THREE.CylinderGeometry(.0095, .015, .07, 24), .043), track(paintMaterial(WHITE, uTime, { band: RED, bandH: .014, rim: tint, emit: .12 })));
+      // The door and a few windows up it, lit.
+      const warm = track(glowMaterial([1, .82, .5], 1.15));
+      add(box(.005, .0016, .008, .008).translate(0, -.0148, 0), warm);
+      [.026, .045, .063].forEach((z, k) => {
+        const r = .015 - .0055 * (z - .008) / .07;
+        const a = -Math.PI / 2 + (k - 1) * .9;
+        add(box(.0026, .0026, .0036, z).translate(Math.cos(a) * r, Math.sin(a) * r, 0), warm);
+      });
       add(upright(new THREE.CylinderGeometry(.013, .013, .0025, 24), .0793), track(glowMaterial(tint, 1.1)));
-      add(upright(new THREE.CylinderGeometry(.0085, .0085, .011, 16), .0861), track(glowMaterial([.85, 1, 1], 1.3)));
-      add(upright(new THREE.ConeGeometry(.011, .012, 16), .0976), dark);
+      add(new THREE.TorusGeometry(.0125, .0007, 6, 32).translate(0, 0, .0835), track(glowMaterial(WHITE, .9)));
+      add(upright(new THREE.CylinderGeometry(.0085, .0085, .011, 16), .0861), track(glowMaterial([1, .88, .5], 1.4)));
+      add(upright(new THREE.ConeGeometry(.011, .012, 16), .0976), track(paintMaterial(RED, uTime, { rim: tint, emit: .15 })));
+      add(new THREE.SphereGeometry(.0018, 10, 6).translate(0, 0, .1045), track(glowMaterial(GOLD, 1.2)));
+      // The keeper's cottage: white walls, lit windows, a terracotta roof.
+      add(box(.011, .014, .008, .008).translate(.0235, .002, 0), track(paintMaterial([.78, .74, .7], uTime, { win: 1, rim: tint })));
+      add(new THREE.CylinderGeometry(.0074, .0074, .0156, 3).translate(.0235, .002, .016 + .0037), track(paintMaterial([.8, .3, .2], uTime, { rim: tint })));
+      add(box(.0022, .0022, .006, .02).translate(.026, .006, 0), track(paintMaterial([.5, .3, .26], uTime)));
       const beam = new THREE.Group();
       beam.position.z = .086;
       rig.add(beam);
       const cone = new THREE.ConeGeometry(.05, .5, 24, 1, true).translate(0, -.25, 0).rotateZ(Math.PI / 2).rotateY(.16);
-      const light = track(lightMaterial([.7, 1, .97], uTime, "beam"));
+      const light = track(lightMaterial([1, .88, .58], uTime, "beam"));
       add(cone, light, beam);
       add(cone.clone().rotateZ(Math.PI), light, beam);
       parts.beam = beam;
       parts.beamLight = light;
-      mark.top = .104;
+      mark.top = .106;
     } else if (kind === "workshop") {
-      // A workshop: gabled roofs, a neon sign, the door glowing, sparks flying
-      // out of it and a big gear turning on the roof.
-      const face = track(facadeMaterial(tint, uTime, { win: .45 }));
-      add(box(.068, .044, .022), face);
-      [-.0227, 0, .0227].forEach((x) => add(new THREE.CylinderGeometry(.0131, .0131, .044, 3).translate(x, 0, .022 + .00655), face));
+      // The shift: a brick workshop with slate roofs and coloured skylights,
+      // neon signs, the door glowing, sparks flying out of it, a chimney
+      // smoking, and two gears turning together on the roof.
+      const brick = track(paintMaterial([.55, .15, .1], uTime, { win: .55, alt: tint, rim: tint }));
+      const slate = track(paintMaterial([.12, .14, .24], uTime, { rim: tint }));
+      add(box(.068, .044, .022), brick);
+      [-.0227, 0, .0227].forEach((x, k) => {
+        add(new THREE.CylinderGeometry(.0131, .0131, .044, 3).translate(x, 0, .022 + .00655), slate);
+        add(box(.0016, .04, .0016, .0408).translate(x, 0, 0), track(glowMaterial([MAGENTA, CYAN, GOLD][k], 1.15)));
+      });
       add(box(.04, .0012, .0045, .013).translate(0, -.0226, 0), track(glowMaterial(tint, 1.2)));
+      add(box(.012, .0012, .003, .006).translate(-.02, -.0226, 0), track(glowMaterial(CYAN, 1.15)));
       add(box(.015, .0016, .011).translate(.018, -.0222, 0), track(glowMaterial([1, .55, .2], 1.1)));
+      // The chimney, its top glowing, and smoke (see update).
+      add(box(.006, .006, .03, .02).translate(.027, .013, 0), brick);
+      add(box(.0072, .0072, .0014, .05).translate(.027, .013, 0), track(glowMaterial([1, .45, .2], 1.2)));
+      parts.smoke = [0, 1, 2, 3].map((k) => {
+        const material = track(new THREE.MeshBasicMaterial({ color: new THREE.Color(.42, .36, .5), transparent: true, depthWrite: false, opacity: 0 }));
+        const puff = add(new THREE.IcosahedronGeometry(1, 1), material);
+        puff.position.set(.027, .013, .052);
+        puff.userData.phase = k / 4;
+        return puff;
+      });
+      // The gears, on a post.
+      add(box(.0016, .0016, .02, .03).translate(-.004, .006, 0), slate);
       const pivot = new THREE.Group();
       pivot.position.set(-.004, .006, .05);
       pivot.rotation.x = Math.PI / 2;
       rig.add(pivot);
       parts.gear = add(gearGeometry(.017, 12), track(glowMaterial(tint, 1.15)), pivot);
-      // Sparks: little ballistic arcs out of the door, worked out on the GPU.
-      const SPARKS = 48;
+      const pivot2 = new THREE.Group();
+      pivot2.position.set(.02, .006, .06);
+      pivot2.rotation.x = Math.PI / 2;
+      rig.add(pivot2);
+      parts.gear2 = add(gearGeometry(.0115, 8), track(glowMaterial(CYAN, 1.1)), pivot2);
+      // Sparks: little ballistic arcs out of the door, worked out on the GPU,
+      // mostly orange, some gold, some cyan.
+      const SPARKS = 64;
       const seed = new Float32Array(SPARKS);
       for (let k = 0; k < SPARKS; k++) seed[k] = Math.random();
       const sparkGeometry = track(new THREE.BufferGeometry());
@@ -258,7 +432,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
         vertexShader: /* glsl */ `
           attribute float aSeed;
           uniform float uTime, uScale;
-          varying float vA;
+          varying float vA, vSeed;
           void main(){
             float t = fract(uTime * .9 + aSeed * 7.);
             float a = aSeed * 6.283;
@@ -266,6 +440,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
             vec3 p = vec3(.018, -.024, .004) + v * t + vec3(0., 0., -.25) * t * t;
             p.z = max(p.z, 0.);
             vA = (1. - t) * step(.0005, p.z);
+            vSeed = aSeed;
             vec4 mv = modelViewMatrix * vec4(p, 1.);
             gl_PointSize = .0022 * ${S} * uScale / max(-mv.z, 1.);
             gl_Position = projectionMatrix * mv;
@@ -273,10 +448,12 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
         `,
         fragmentShader: /* glsl */ `
           uniform float uO;
-          varying float vA;
+          varying float vA, vSeed;
           void main(){
             float r = length(gl_PointCoord - .5) * 2.;
-            gl_FragColor = vec4(vec3(1., .62, .3) * 1.6 * exp(-r * r * 3.) * vA * uO, 1.);
+            float pick = fract(vSeed * 17.);
+            vec3 c = pick < .6 ? vec3(1., .55, .25) : pick < .85 ? vec3(1., .85, .35) : vec3(.4, .85, 1.);
+            gl_FragColor = vec4(c * 1.6 * exp(-r * r * 3.) * vA * uO, 1.);
           }
         `
       }));
@@ -285,30 +462,49 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
       sparks.renderOrder = 5;
       rig.add(sparks);
       parts.sparks = sparkMaterial;
-      mark.top = .07;
+      mark.top = .074;
     } else {
-      // A launch pad and its rocket; the rocket lifts off as the silhouette
-      // fills with light (see update).
-      const dark = track(facadeMaterial(tint, uTime));
+      // Now: a launch pad, hazard-striped, floodlit, with a red gantry; the
+      // rocket (white, banded red and blue) lifts off as the silhouette fills
+      // with light (see update), lighting up the pad.
+      const concrete = track(paintMaterial([.32, .32, .38], uTime, { rim: tint }));
       const neon = track(glowMaterial(tint, 1.15));
-      add(upright(new THREE.CylinderGeometry(.034, .036, .006, 32), .003), dark);
+      add(upright(new THREE.CylinderGeometry(.034, .036, .006, 32), .003), concrete);
+      add(new THREE.RingGeometry(.022, .0295, 64, 1).translate(0, 0, .0061), track(hazardMaterial()));
       add(new THREE.TorusGeometry(.031, .0012, 8, 48).translate(0, 0, .0062), neon);
-      add(box(.006, .006, .066, .006).translate(.02, 0, 0), track(facadeMaterial(tint, uTime, { stripe: 1 })));
+      const padGlow = track(ringMaterial([1, .55, .25], uTime, 0, .034, "glow"));
+      add(new THREE.CircleGeometry(.034, 48).translate(0, 0, .0064), padGlow);
+      parts.padGlow = padGlow;
+      // The gantry: a red tower with white crossbars, its arm, a blinker on top.
+      const red = track(paintMaterial(RED, uTime, { rim: tint, emit: .1 }));
+      const white = track(glowMaterial(WHITE, .8));
+      add(box(.006, .006, .066, .006).translate(.02, 0, 0), red);
+      for (let k = 0; k < 6; k++) add(box(.0068, .0068, .0009, .014 + k * .01).translate(.02, 0, 0), white);
       add(box(.012, .0018, .0018, .05).translate(.013, 0, 0), neon);
+      blinker(.02, 0, .074);
+      // Floodlights on poles, pointing in.
+      [[-.024, -.02], [-.024, .02], [.004, -.03]].forEach(([x, y]) => {
+        add(box(.0012, .0012, .02, .006).translate(x, y, 0), concrete);
+        add(new THREE.SphereGeometry(.0022, 10, 6).translate(x, y, .027), track(glowMaterial([.85, .95, 1], 1.3)));
+      });
       const rocket = new THREE.Group();
       rocket.position.z = .006;
       group.add(rocket);
       rocket.position.x = mark.at.x;
       rocket.position.y = mark.at.y;
-      const hull = track(glowMaterial([.95, .9, .92], .78));
+      const hull = track(paintMaterial([.92, .92, .96], uTime, { rim: tint, emit: .22 }));
       add(upright(new THREE.CylinderGeometry(.0075, .0085, .042, 16), .021), hull, rocket);
+      const band = track(paintMaterial(RED, uTime, { emit: .3 }));
+      add(upright(new THREE.CylinderGeometry(.0087, .0088, .005, 16), .007), band, rocket);
+      add(upright(new THREE.CylinderGeometry(.0077, .0078, .003, 16), .038), track(paintMaterial([.2, .4, 1], uTime, { emit: .4 })), rocket);
       add(upright(new THREE.ConeGeometry(.0075, .017, 16), .0505), track(glowMaterial(tint, 1.2)), rocket);
       [0, 1, 2].forEach((k) => {
-        const fin = add(box(.0012, .009, .012), neon, rocket);
+        const fin = add(box(.0012, .009, .012), band, rocket);
         fin.geometry.translate(0, .009, 0).rotateZ(k * Math.PI * 2 / 3);
       });
-      add(new THREE.SphereGeometry(.0028, 12, 8).translate(0, -.0078, .033), track(glowMaterial([.6, .95, 1], 1.1)), rocket);
+      add(new THREE.SphereGeometry(.0028, 12, 8).translate(0, -.0078, .029), track(glowMaterial([.6, .95, 1], 1.1)), rocket);
       const flame = add(new THREE.ConeGeometry(.0068, .034, 12, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -.017), track(lightMaterial([1, .62, .28], uTime, "flame")), rocket);
+      add(new THREE.ConeGeometry(.0038, .02, 12, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -.01), track(lightMaterial([.55, .75, 1], uTime, "flame")), flame);
       parts.rocket = rocket;
       parts.flame = flame;
       mark.top = .075;
@@ -436,14 +632,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
         }
       }
     }
-    // Cars: up and down the streets, headlights one way, tail lights the other.
-    const CARS = coarse ? 90 : 200;
-    for (let k = 0; k < CARS; k++) {
-      const vertical = R() < .5;
-      const dir = R() < .5 ? 1 : -1;
-      const line = vertical ? Math.round((X0 + R() * (X1 - X0)) / C) * C : Math.round((Y0 + R() * (Y1 - Y0)) / C) * C;
-      lights.push(line + dir * .0016, vertical ? 1 : 0, .0012, 2, R(), 9, dir * (.035 + R() * .04));
-    }
+    buildCars();
 
     // All of it as instances of one box.
     const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, .5));
@@ -571,7 +760,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
       blending: THREE.AdditiveBlending,
       uniforms: { ...uniforms, ...fog, uScale: pointScale },
       vertexShader: /* glsl */ `
-        attribute vec4 aInfo;   // kind (0 lamp, 1 blinker, 2 car), seed, route s, speed
+        attribute vec4 aInfo;   // kind (0 lamp, 1 blinker), seed, route s, (unused)
         uniform float uTime, uScale;
         varying vec3 vCol;
         varying float vA;
@@ -583,21 +772,14 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
           float size = .0032;
           vec3 col = vec3(1., .72, .42) * 1.25;
           float a = 1.;
-          if (kind > 1.5) {
-            // Along its street: position.x is the street, position.y says which way it runs.
-            float span = p.y > .5 ? ${(Y1 - Y0).toFixed(4)} : ${(X1 - X0).toFixed(4)};
-            float t = fract(aInfo.y + uTime * aInfo.w / span);
-            p = p.y > .5 ? vec3(p.x, ${Y0.toFixed(4)} + t * span, p.z) : vec3(${X0.toFixed(4)} + t * span, p.x, p.z);
-            col = aInfo.w > 0. ? vec3(1., .92, .75) * 1.5 : vec3(1., .14, .12) * 1.5;
-            size = .0022;
-            a = smoothstep(0., .04, t) * smoothstep(1., .96, t);
-          } else if (kind > .5) {
+          if (kind > .5) {
             col = vec3(1., .12, .14) * 2.;
             a = step(.62, fract(uTime * .7 + aInfo.y * 7.));
             size = .0024;
           }
           float keep = townKeep(p.xy, aInfo.z, aInfo.y);
-          if (kind < 1.5) { p.z *= keep; a *= step(.05, keep); } else a *= keep;
+          p.z *= keep;
+          a *= step(.05, keep);
           vec4 mv = modelViewMatrix * vec4(p, 1.);
           a *= townFog(-mv.z);
           vCol = col;
@@ -622,6 +804,241 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
     disposables.push(geometry, material, lightGeometry, lightMat);
   };
 
+  // ---- Cars ------------------------------------------------------------------------
+  // Each drives one block at a time, from junction to junction on the street
+  // grid, keeping to its lane (on the right), and at each junction goes on,
+  // or turns left or right (never back, unless it has to). Through a junction
+  // it follows a curve from its lane into the next. Worked out here each frame
+  // (a few hundred numbers) and drawn as instances of one little car.
+  const LANE = .0016;              // from the middle of the street
+  const TURN = STREET;             // where a junction starts, from its middle
+  const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const right = (d) => [DIRS[d][1], -DIRS[d][0]];
+  // Where they drive: the town round the photo, where the streets are lined.
+  const GX0 = Math.ceil((-ASPECT / 2 - .04) / C);
+  const GX1 = Math.floor((ASPECT / 2 + .04) / C);
+  const GY0 = Math.ceil(-.54 / C);
+  const GY1 = Math.floor(.54 / C);
+  const onGrid = (i, j) => i >= GX0 && i <= GX1 && j >= GY0 && j <= GY1;
+  const cars = [];
+  const carGfx = {};
+  // Colours (taxis are the yellow ones).
+  const CAR_COLOURS = [[.62, .06, .06], [.95, .66, .08], [.95, .66, .08], [.82, .84, .9], [.08, .5, .7], [.7, .12, .5], [.9, .36, .08], [.5, .52, .58], [.12, .2, .62], [.06, .06, .08]];
+  const pickTurn = (car) => {
+    const [bi, bj] = [car.i + DIRS[car.d][0], car.j + DIRS[car.d][1]];
+    const options = [];
+    const roll = Math.random();
+    // Mostly straight on.
+    const order = roll < .55 ? [0, 1, 3] : roll < .78 ? [1, 0, 3] : [3, 0, 1];
+    for (const turn of order) {
+      const d = (car.d + turn) % 4;
+      if (onGrid(bi + DIRS[d][0], bj + DIRS[d][1])) options.push(d);
+    }
+    car.next = options.length ? options[0] : (car.d + 2) % 4;
+  };
+  // Its place and heading along the leg it's on (t: 0…1).
+  const carAt = (car, t) => {
+    const [dx, dy] = DIRS[car.d];
+    const [rx, ry] = right(car.d);
+    const ax = car.i * C;
+    const ay = car.j * C;
+    const bx = ax + dx * C;
+    const by = ay + dy * C;
+    const straight = (C - TURN * 2) / C;
+    if (t < straight) {
+      // Down the street: from leaving one junction to reaching the next.
+      const u = t / straight;
+      const x0 = ax + dx * TURN + rx * LANE;
+      const y0 = ay + dy * TURN + ry * LANE;
+      const x1 = bx - dx * TURN + rx * LANE;
+      const y1 = by - dy * TURN + ry * LANE;
+      return [x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, Math.atan2(dy, dx)];
+    }
+    // Through the junction: a curve from this lane into the next.
+    const u = (t - straight) / (1 - straight);
+    const [ndx, ndy] = DIRS[car.next];
+    const [nrx, nry] = right(car.next);
+    const ex = bx - dx * TURN + rx * LANE;
+    const ey = by - dy * TURN + ry * LANE;
+    const xx = bx + ndx * TURN + nrx * LANE;
+    const xy = by + ndy * TURN + nry * LANE;
+    const kx = car.next === car.d ? (ex + xx) / 2 : bx + (rx + nrx) * LANE;
+    const ky = car.next === car.d ? (ey + xy) / 2 : by + (ry + nry) * LANE;
+    const m = 1 - u;
+    const x = m * m * ex + 2 * m * u * kx + u * u * xx;
+    const y = m * m * ey + 2 * m * u * ky + u * u * xy;
+    const tx = 2 * m * (kx - ex) + 2 * u * (xx - kx);
+    const ty = 2 * m * (ky - ey) + 2 * u * (xy - ky);
+    return [x, y, Math.atan2(ty, tx)];
+  };
+  const buildCars = () => {
+    const COUNT = coarse ? 280 : 700;
+    for (let k = 0; k < COUNT; k++) {
+      const car = {
+        i: GX0 + Math.floor(Math.random() * (GX1 - GX0)),
+        j: GY0 + Math.floor(Math.random() * (GY1 - GY0)),
+        d: Math.floor(Math.random() * 4),
+        t: Math.random(),
+        speed: (.028 + Math.random() * .03) / C,   // legs a second
+        colour: Math.floor(Math.random() * CAR_COLOURS.length),
+        seed: Math.random()
+      };
+      if (!onGrid(car.i + DIRS[car.d][0], car.j + DIRS[car.d][1])) car.d = (car.d + 2) % 4;
+      pickTurn(car);
+      cars.push(car);
+    }
+    // One little car: a body and a cabin, nose along +x, on the street.
+    const L = .0044;
+    const W = .0021;
+    const body = new THREE.BoxGeometry(L, W, .001).translate(0, 0, SLAB * .5 + .0005);
+    const cabin = new THREE.BoxGeometry(L * .52, W * .86, .0008).translate(-L * .06, 0, SLAB * .5 + .001 + .0004);
+    const merged = new THREE.BufferGeometry();
+    const join = (name) => {
+      const a = body.attributes[name].array;
+      const b = cabin.attributes[name].array;
+      const out = new Float32Array(a.length + b.length);
+      out.set(a);
+      out.set(b, a.length);
+      return new THREE.BufferAttribute(out, body.attributes[name].itemSize);
+    };
+    merged.setAttribute("position", join("position"));
+    merged.setAttribute("normal", join("normal"));
+    const offset = body.attributes.position.count;
+    const index = [...body.index.array, ...Array.from(cabin.index.array, (v) => v + offset)];
+    merged.setIndex(index);
+    body.dispose();
+    cabin.dispose();
+    const geometry = new THREE.InstancedBufferGeometry().copy(merged);
+    merged.dispose();
+    geometry.instanceCount = cars.length;
+    const place = new THREE.InstancedBufferAttribute(new Float32Array(cars.length * 4), 4);
+    place.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute("aCar", place);
+    geometry.setAttribute("aColour", new THREE.InstancedBufferAttribute(new Float32Array(cars.flatMap((car) => CAR_COLOURS[car.colour])), 3));
+    const material = new THREE.ShaderMaterial({
+      uniforms: { ...uniforms, ...fog },
+      vertexShader: /* glsl */ `
+        attribute vec4 aCar;      // x, y, heading, seed (below 0: hidden)
+        attribute vec3 aColour;
+        varying vec3 vL, vN, vC;
+        varying float vDepth;
+        ${KEEP}
+        ${FOG}
+        void main(){
+          float keep = aCar.w < 0. ? 0. : townKeep(aCar.xy, 9., aCar.w);
+          if (keep < .05) { gl_Position = vec4(0., 0., 2., 1.); return; }
+          float c = cos(aCar.z);
+          float s = sin(aCar.z);
+          vL = position;
+          vN = vec3(normal.x * c - normal.y * s, normal.x * s + normal.y * c, normal.z);
+          vC = aColour;
+          vec3 p = vec3(aCar.x + position.x * c - position.y * s, aCar.y + position.x * s + position.y * c, position.z * keep);
+          vec4 mv = modelViewMatrix * vec4(p, 1.);
+          vDepth = -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vL, vN, vC;
+        varying float vDepth;
+        ${FOG}
+        void main(){
+          vec3 n = normalize(vN);
+          // The same moonlight as the buildings.
+          float lambert = max(0., dot(n, normalize(vec3(-.45, -.5, .74))));
+          vec3 col = vC * (.18 + .5 * lambert);
+          // The cabin's windows, dark glass catching the sky.
+          float cabin = step(${(SLAB * .5 + .001 + .00005).toFixed(5)}, vL.z);
+          float top = step(.5, abs(vN.z));
+          col = mix(col, vec3(.02, .03, .06) + vec3(.06, .08, .14) * lambert, cabin * (1. - top));
+          // Headlights in front, tail lights behind.
+          float lamp = (1. - cabin) * step(abs(vL.y), .00085) * step(.00042, abs(vL.y)) * step(.5, abs(vL.x) / .0022);
+          col = mix(col, vL.x > 0. ? vec3(1., .9, .7) * 1.4 : vec3(1., .1, .08) * 1.1, lamp);
+          col = mix(vec3(.004, .002, .008), col, townFog(vDepth));
+          gl_FragColor = vec4(col, 1.);
+        }
+      `
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    // Their lights: a warm glow ahead of each, a red one behind.
+    const glowPos = new THREE.BufferAttribute(new Float32Array(cars.length * 2 * 3), 3);
+    glowPos.setUsage(THREE.DynamicDrawUsage);
+    const glowInfo = new Float32Array(cars.length * 2 * 2);
+    cars.forEach((car, k) => {
+      glowInfo.set([0, car.seed, 1, car.seed], k * 4);
+    });
+    const glowGeometry = new THREE.BufferGeometry();
+    glowGeometry.setAttribute("position", glowPos);
+    glowGeometry.setAttribute("aInfo", new THREE.BufferAttribute(glowInfo, 2));
+    const glowMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { ...uniforms, ...fog, uScale: pointScale },
+      vertexShader: /* glsl */ `
+        attribute vec2 aInfo;   // tail (1) or head (0), seed
+        uniform float uScale;
+        varying vec3 vCol;
+        varying float vA;
+        ${KEEP}
+        ${FOG}
+        void main(){
+          vec3 p = position;
+          float a = p.z < 0. ? 0. : step(.05, townKeep(p.xy, 9., aInfo.y));
+          vec4 mv = modelViewMatrix * vec4(p, 1.);
+          a *= townFog(-mv.z);
+          vCol = aInfo.x > .5 ? vec3(1., .12, .1) * .9 : vec3(1., .86, .62) * 1.1;
+          vA = a;
+          float size = aInfo.x > .5 ? .0026 : .0042;
+          gl_PointSize = a > .001 ? size * uScale / max(-mv.z, 1.) : 0.;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vCol;
+        varying float vA;
+        void main(){
+          float r = length(gl_PointCoord - .5) * 2.;
+          gl_FragColor = vec4(vCol * exp(-r * r * 4.) * (1. - smoothstep(.8, 1., r)) * vA, 1.);
+        }
+      `
+    });
+    const glow = new THREE.Points(glowGeometry, glowMat);
+    glow.frustumCulled = false;
+    glow.renderOrder = 5;
+    group.add(glow);
+    Object.assign(carGfx, { place, glowPos });
+    disposables.push(geometry, material, glowGeometry, glowMat);
+  };
+  const runCars = (dt) => {
+    if (!cars.length) return;
+    const place = carGfx.place.array;
+    const glow = carGfx.glowPos.array;
+    const step = Math.min(dt, .1) * (calm ? .3 : 1);
+    cars.forEach((car, k) => {
+      car.t += step * car.speed;
+      while (car.t >= 1) {
+        car.t -= 1;
+        car.i += DIRS[car.d][0];
+        car.j += DIRS[car.d][1];
+        car.d = car.next;
+        pickTurn(car);
+      }
+      const [x, y, heading] = carAt(car, car.t);
+      // Not through the landmarks.
+      const hidden = marks.some((mark) => Math.hypot(x - mark.at.x, y - mark.at.y) < mark.clear + .003);
+      place.set([x, y, heading, hidden ? -1 : car.seed], k * 4);
+      const cx = Math.cos(heading);
+      const cy = Math.sin(heading);
+      const z = hidden ? -1 : .0012;
+      glow.set([x + cx * .0036, y + cy * .0036, z, x - cx * .0024, y - cy * .0024, z], k * 6);
+    });
+    carGfx.place.needsUpdate = true;
+    carGfx.glowPos.needsUpdate = true;
+  };
+
   // ---- Per frame --------------------------------------------------------------------
   // Whether a point is inside the silhouette (the mask's white), for the landmarks.
   const maskImage = uniforms.uMask.value.image;
@@ -639,6 +1056,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
   const update = (p, dt, time, trace) => {
     // The town rises as the camera closes in (jRise).
     fog.uRise.value = p.jRise ?? 1;
+    if (p.jPlane > .001 && p.jFull < .999) runCars(dt);
     const level = p.jFill * 1.08 - .02;
     const front = p.jReveal * 1.5 - .05;
     marks.forEach((mark, i) => {
@@ -652,11 +1070,37 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
     });
     const spin = calm ? .2 : 1;
     if (parts.coin) parts.coin.rotation.z = time * 1.6 * spin;
+    if (parts.halo) parts.halo.rotation.z = -time * .7 * spin;
+    if (parts.bars) {
+      // The chart, ticking up and down, rising left to right.
+      parts.bars.forEach((bar, k) => {
+        bar.scale.z = (.007 + k * .0045) * (.8 + .2 * Math.sin(time * 1.4 * spin + k * 1.3));
+      });
+    }
+    // The red lights blink, out of step.
+    parts.blinkers.forEach((material, k) => {
+      const on = Math.sin(time * 2.6 + k * 1.7) > .3 ? 1.4 : .15;
+      material.color.setRGB(.92 * on, .18 * on, .2 * on);
+    });
     if (parts.beam) {
       parts.beam.rotation.z = time * 1.1 * spin;
       parts.beamLight.uniforms.uO.value = marks[1]?.k ?? 1;
     }
-    if (parts.gear) parts.gear.rotation.z = time * .9 * spin;
+    if (parts.gear) {
+      parts.gear.rotation.z = time * .9 * spin;
+      // 12 teeth to 8: it turns half as fast again, the other way.
+      parts.gear2.rotation.z = -time * .9 * 1.5 * spin + .2;
+    }
+    if (parts.smoke) {
+      const k = marks[2]?.k ?? 1;
+      parts.smoke.forEach((puff) => {
+        const t = (time * .3 * spin + puff.userData.phase) % 1;
+        puff.position.z = .052 + t * .05;
+        puff.position.x = .027 - t * .012;
+        puff.scale.setScalar(.003 + .009 * t);
+        puff.material.opacity = Math.min(1, t * 6) * (1 - t) * .5 * k;
+      });
+    }
     if (parts.sparks) parts.sparks.uniforms.uO.value = calm ? 0 : marks[2]?.k ?? 1;
     if (parts.rocket) {
       // Lift-off as the silhouette fills; it climbs past the camera.
@@ -668,6 +1112,8 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
       parts.rocket.visible = up > .01 && parts.rocket.position.z < .55;
       parts.flame.visible = launch > .001;
       parts.flame.scale.set(1, 1, .8 + .3 * Math.sin(time * 37) + launch);
+      // The pad lights up under the engines, and fades as it climbs away.
+      parts.padGlow.uniforms.uO.value = smooth(0, .05, launch) * (1 - smooth(.2, .6, launch)) * 1.4;
     }
   };
 

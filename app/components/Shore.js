@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createSleigh } from "./Sleigh";
 import { createBirds } from "./Birds";
-import { play } from "./sfx";
+import { play, setRain } from "./sfx";
 import { createSurferRig, makePose, mirror, blendPose, ridePose, styleMove, STYLE_MOVES, waveOnBoardPose, airPose, flailPose, swimPose, treadPose, paddlePose } from "./Surfer";
 
 // The hero's backdrop: a digital ocean running out to the horizon, under a
@@ -188,7 +188,13 @@ const SWAY = /* glsl */ `
   }
 `;
 
-export function createShore({ calm, coarse }) {
+// How far out the name stands, in the water (× H). The page draws it over the
+// whole scene, but the giant reaches it here: the water nearer than this is
+// drawn again over the name (StageGL.js's wash layer), and it bursts off the
+// letters here.
+const NAME_Z = -1.5;
+
+export function createShore({ calm, coarse, onSplash, onWeather, camera, nameShape }) {
   const group = new THREE.Group();
   const scale = new THREE.Group();
   group.add(scale);
@@ -235,7 +241,14 @@ export function createShore({ calm, coarse }) {
       uFarC: { value: new THREE.Color("#7b5cff") },
       uSun: { value: new THREE.Color("#b9d2ff") },
       uNight: { value: 1 },   // 0 day … 1 night
-      uLight: { value: 1 }    // how much of the sun or moon is up
+      uLight: { value: 1 },   // how much of the sun or moon is up
+      uWake: { value: Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, -99, 0)) },  // the surfer's track (see Wake)
+      uWakeBox: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uOverlay: { value: 0 },   // drawing the wash layer: only the raised water nearer than the name
+      uNameZ: { value: NAME_Z },
+      uRipple: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) },
+      uRain: { value: 0 },    // how hard it's raining 0…1 (see Weather)
+      uFlash: { value: 0 }    // lightning
     },
     vertexShader: /* glsl */ `
       uniform float uTime, uEye;
@@ -281,7 +294,9 @@ export function createShore({ calm, coarse }) {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uA, uCell, uNight, uLight;
+      uniform float uTime, uA, uCell, uNight, uLight, uRain, uFlash;
+      uniform vec4 uWake[32], uRipple[8], uWakeBox;
+      uniform float uOverlay, uNameZ;
       uniform vec3 uNear, uFarC, uSun;
       varying vec3 vP;
       varying float vH;
@@ -289,6 +304,15 @@ export function createShore({ calm, coarse }) {
       varying vec3 vBreak;
       ${HASH}
       void main(){
+        // The wash layer (over the name): only the wave itself, where it's
+        // nearer than the name, soft at its foot.
+        float wash = 1.;
+        if (uOverlay > .5) {
+          if (vP.z < uNameZ) discard;
+          // (Not quite solid: the name glows through it, dimly.)
+          wash = smoothstep(.03, .14, vBreak.z) * .84;
+          if (wash <= 0.) discard;
+        }
         float dist = -vP.z;
         float near = exp(-dist / 5.);
         // A grid drawn on the water, drifting in with the swell.
@@ -343,8 +367,64 @@ export function createShore({ calm, coarse }) {
 
         float horizon = 1. - smoothstep(14., 25.5, dist);
         // Never hand the bloom a NaN or an infinity.
+        // Rain: rings spreading on the water near us, a drop landing in each
+        // little cell of it in turn; the sea dulls under the overcast, and
+        // lightning lights it up.
+        if (uRain > .01 && dist < 7.) {
+          vec2 rc = vP.xz * 9.;
+          vec2 ci = floor(rc);
+          float rh = hash2(ci);
+          float rt = fract(uTime * (.9 + rh * .6) + rh * 7.);
+          vec2 ro = vec2(hash2(ci + 3.1), hash2(ci + 7.7)) * .6 + .2;
+          float rr = length(rc - ci - ro);
+          float ring = smoothstep(.07, 0., abs(rr - rt * .45)) * (1. - rt) * step(rh, uRain * .6);
+          col += mix(uNear, vec3(.8, 1., 1.), .5) * ring * .4 * uRain * (1. - smoothstep(3., 7., dist));
+        }
+        col *= 1. - .25 * uRain;
+        // The surfer's wake: a white track of foam behind the board, breaking
+        // up and spreading as it ages, and the V of the wake running out from
+        // it either side. (uWake: x, z, when, strength; 0 strength is a gap.)
+        if (vP.x > uWakeBox.x && vP.x < uWakeBox.z && vP.z > uWakeBox.y && vP.z < uWakeBox.w) {
+          float foam = 0., vee = 0.;
+          for (int i = 0; i < 31; i++) {
+            vec4 a = uWake[i], b = uWake[i + 1];
+            float s = min(a.w, b.w);
+            if (s <= 0.) continue;
+            vec2 ab = b.xy - a.xy;
+            float l2 = dot(ab, ab);
+            float h = l2 > 1e-7 ? clamp(dot(vP.xz - a.xy, ab) / l2, 0., 1.) : 0.;
+            float age = uTime - mix(a.z, b.z, h);
+            if (age < 0. || age > 3.) continue;
+            float pd = length(vP.xz - a.xy - ab * h);
+            float fade = (1. - age / 3.) * s;
+            float w = .01 + age * .022;
+            float band = exp(-pd * pd / (w * w));
+            float bits = hash2(floor(vP.xz * 70.) + floor(age * 5.) * 7.);
+            foam = max(foam, band * fade * (.45 + .55 * step(.25 + age * .2, bits)));
+            float off = .025 + age * .1;
+            float vw = .005 + age * .006;
+            float vd = (pd - off) / vw;
+            vee = max(vee, exp(-vd * vd) * fade * smoothstep(0., .2, age));
+          }
+          col += vec3(.85, .97, 1.) * foam * .6 + mix(uNear, vec3(.9, 1., 1.), .4) * vee * .38;
+        }
+        // Rings where he splashes in, lands, or paddles.
+        for (int i = 0; i < 8; i++) {
+          vec4 r = uRipple[i];
+          float age = uTime - r.z;
+          if (r.w <= 0. || age < 0. || age > 2.4) continue;
+          float d = length(vP.xz - r.xy);
+          float fade = (1. - age / 2.4) * r.w;
+          float R1 = age * (.12 + .14 * r.w), R2 = R1 * .62;
+          float rw = .005 + age * .01;
+          float e1 = (d - R1) / rw, e2 = (d - R2) / rw;
+          col += mix(uNear, vec3(.9, 1., 1.), .5) * (exp(-e1 * e1) + .6 * exp(-e2 * e2)) * fade * .55;
+        }
+        col += vec3(.5, .55, .85) * uFlash * .22 * (1. - near * .5);
         if (isnan(col.r + col.g + col.b) || isinf(col.r + col.g + col.b)) col = vec3(0.);
-        gl_FragColor = vec4(clamp(col, 0., 4.), uA * horizon);
+        // (No bloom on the wash layer: a little brighter to match.)
+        if (uOverlay > .5) col *= 1.3;
+        gl_FragColor = vec4(clamp(col, 0., 4.), uA * horizon * wash);
       }
     `
   });
@@ -352,6 +432,7 @@ export function createShore({ calm, coarse }) {
   ocean.frustumCulled = false;
   ocean.renderOrder = -4;
   scale.add(ocean);
+  ocean.layers.enable(1);
 
   // ---- The moon and the sun ---------------------------------------------------
   // Whichever is up sits far out past the end of the sea, a little sunk into
@@ -555,7 +636,9 @@ export function createShore({ calm, coarse }) {
       uNight: { value: 1 },
       uDim: { value: new THREE.Color() },
       uLit: { value: new THREE.Color() },
-      uGlow: { value: new THREE.Color() }
+      uGlow: { value: new THREE.Color() },
+      uRain: { value: 0 },
+      uFlash: { value: 0 }
     },
     vertexShader: /* glsl */ `
       uniform vec2 uSize;
@@ -566,7 +649,7 @@ export function createShore({ calm, coarse }) {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uA, uLight, uNight;
+      uniform float uTime, uA, uLight, uNight, uRain, uFlash;
       uniform vec3 uBody, uDim, uLit, uGlow;
       varying vec2 vQ;
       ${HASH}
@@ -595,9 +678,10 @@ export function createShore({ calm, coarse }) {
         float n2 = fbm(b * vec2(1.3, 1.7) + vec2(-t * .08 + warp2 * 1.2, 5.3 + warp2 * .3));
         // Only in a band over the horizon, thinning out higher up (the near
         // layer keeps lower still).
-        float band = smoothstep(.5, 1.5, q.y) * (1. - smoothstep(4.5, 8., q.y));
+        // (In the rain it closes in: thicker, and right up over us.)
+        float band = smoothstep(.5, 1.5, q.y) * (1. - smoothstep(4.5 + 5. * uRain, 8. + 6. * uRain, q.y));
         float band2 = smoothstep(.4, 1.1, q.y) * (1. - smoothstep(2.6, 4.6, q.y));
-        float c1 = smoothstep(.52, .8, n) * band;
+        float c1 = smoothstep(.52 - .32 * uRain, .8 - .26 * uRain, n) * band;
         float c2 = smoothstep(.56, .82, n2) * band2 * .75;
         float cover = 1. - (1. - c1) * (1. - c2);
         if (cover < .002) discard;
@@ -607,11 +691,15 @@ export function createShore({ calm, coarse }) {
         // The near layer's wisps are thin: lit right through.
         lit = mix(lit, 1., c2 / max(cover, .001) * .6);
         vec3 col = mix(uDim, uLit, lit * .8 + .2 * (1. - smoothstep(1., 4., q.y)));
+        // Rain clouds: dark and grey, only a hint of the sky's colour; lit
+        // up from inside by the lightning.
+        col = mix(col, mix(vec3(.14, .11, .18), vec3(.07, .08, .14), uNight) + uLit * .07 * lit, uRain * .85);
+        col += vec3(.72, .72, 1.) * uFlash * (.35 + .65 * lit) * (.4 + .6 * cover);
         // In front of the sun or the moon: backlit, glowing at the edges.
         float d = length(q - uBody.xy) / uBody.z;
         float halo = exp(-max(d - .85, 0.) * 2.4) * uLight;
         col += uGlow * halo * (.35 + .65 * (1. - cover)) * mix(1., .7, uNight);
-        float a = cover * mix(.42, .3, uNight) * uA;
+        float a = min(.92, cover * (mix(.42, .3, uNight) + .55 * uRain)) * uA;
         gl_FragColor = vec4(col * a, a);
       }
     `
@@ -625,6 +713,193 @@ export function createShore({ calm, coarse }) {
   clouds.frustumCulled = false;
   clouds.renderOrder = -4.95;   // over the sun and moon, under the birds and Santa
   scale.add(clouds);
+
+  // ---- Weather: now and then it rains ---------------------------------------------
+  // About a minute clear, then a couple of minutes of rain (building up and
+  // easing off over several seconds either way), round and round. While it
+  // rains the clouds close in low and dark, rain streaks down past us, rings
+  // spread on the water, and now and then lightning strikes out at sea, with
+  // thunder after it (later and softer the further off it is). Drops land on
+  // the lens and the name too (onWeather; see NameSplash.js). With reduced
+  // motion it stays clear.
+  const weather = { phase: "clear", left: 50 + Math.random() * 25, rain: 0, flash: 0, pulses: [], strikeIn: 3, lensDrops: 0, nameDrops: 0 };
+
+  // Rain: streaks falling past us, near ones fast and bright, far ones faint,
+  // slanting a little in the wind. Each is a short line; the shader moves it.
+  const RAIN = coarse ? 700 : 1500;
+  const rainSeed = new Float32Array(RAIN * 2 * 4);
+  const rainEnd = new Float32Array(RAIN * 2);
+  for (let i = 0; i < RAIN; i++) {
+    const seed = [Math.random() * 2 - 1, .35 + Math.pow(Math.random(), 1.5) * 9, Math.random(), 2.3 + Math.random() * 1.3];
+    for (let end = 0; end < 2; end++) {
+      rainSeed.set(seed, (i * 2 + end) * 4);
+      rainEnd[i * 2 + end] = end;
+    }
+  }
+  const rainGeometry = new THREE.BufferGeometry();
+  rainGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RAIN * 2 * 3), 3));
+  rainGeometry.setAttribute("aSeed", new THREE.BufferAttribute(rainSeed, 4));
+  rainGeometry.setAttribute("aEnd", new THREE.BufferAttribute(rainEnd, 1));
+  const rainMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uTime, uA, uRain: { value: 0 }, uFlash: { value: 0 }, uHalf: { value: .5 }, uEye: oceanMaterial.uniforms.uEye },
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;   // across the view (−1…1), distance, phase, speed
+      attribute float aEnd;   // 0 the drop's head, 1 its tail
+      uniform float uTime, uRain, uHalf, uEye;
+      varying float vA;
+      ${HASH}
+      void main(){
+        float d = aSeed.y;
+        // From the top of the view at its distance down to the sea.
+        float top = uEye + d * .36 + .05;
+        float y = top - mod(aSeed.z * top + uTime * aSeed.w, top);
+        float len = aSeed.w * .045;
+        float yy = y + aEnd * len;
+        vec3 p = vec3(aSeed.x * d * uHalf + yy * .16, yy, -d);
+        // Light rain is fewer drops, not fainter ones.
+        // (At its heaviest about half of them fall: enough to read as rain
+        // without clogging the view.)
+        float on = step(hash1(aSeed.z * 91.7), uRain * .5);
+        vA = on * (1. - smoothstep(4., 9.4, d)) * (1. - aEnd * .75) * smoothstep(0., .03, y);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uA, uFlash;
+      varying float vA;
+      void main(){
+        gl_FragColor = vec4(vec3(.72, .88, 1.) * vA * (.25 + .6 * uFlash) * uA, 1.);
+      }
+    `
+  });
+  const rain = new THREE.LineSegments(rainGeometry, rainMaterial);
+  rain.frustumCulled = false;
+  rain.renderOrder = 1;
+  rain.visible = false;
+  scale.add(rain);
+
+  // Lightning: a jagged bolt from the clouds down to the sea, with a branch
+  // or two, far out; a bright core in a wider violet glow. Built new for
+  // each strike.
+  const boltCoreMaterial = new THREE.MeshBasicMaterial({ color: "#f3efff", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const boltGlowMaterial = new THREE.MeshBasicMaterial({ color: "#8f7dff", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const boltCore = new THREE.Mesh(new THREE.BufferGeometry(), boltCoreMaterial);
+  const boltGlow = new THREE.Mesh(new THREE.BufferGeometry(), boltGlowMaterial);
+  [boltGlow, boltCore].forEach((mesh, i) => {
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -4.93 + i * .001;   // over the clouds, under the birds
+    mesh.visible = false;
+    scale.add(mesh);
+  });
+  // A ribbon along each path, as one mesh.
+  const ribbon = (paths, width) => {
+    const pos = [];
+    for (const { pts, w } of paths) {
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay, az] = pts[i - 1], [bx, by, bz] = pts[i];
+        let nx = -(by - ay), ny = bx - ax;
+        const l = Math.hypot(nx, ny) || 1;
+        const k = width * w * (1 - i / pts.length * .5);
+        nx = nx / l * k; ny = ny / l * k;
+        pos.push(ax - nx, ay - ny, az, ax + nx, ay + ny, az, bx + nx, by + ny, bz);
+        pos.push(ax - nx, ay - ny, az, bx + nx, by + ny, bz, bx - nx, by - ny, bz);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    return g;
+  };
+  const strike = (force = false) => {
+    if (calm || (!force && weather.rain < .5)) return;
+    const now = clock;
+    // Sometimes only a flash, deep in the clouds.
+    const sheet = !force && Math.random() < .3;
+    const near = Math.random();
+    const power = sheet ? .45 + Math.random() * .2 : .75 + near * .25;
+    weather.pulses = [[now, power], [now + .07 + Math.random() * .06, power * .7]];
+    if (!sheet) {
+      const Z = -20 - Math.random() * 5;
+      const half = -Z * Math.tan(THREE.MathUtils.degToRad(17.5)) * aspect;
+      const top = .25 + -Z * .36 + .6;
+      let x = (Math.random() * 2 - 1) * half * .85;
+      const main = [[x, top, Z]];
+      const steps = 16;
+      for (let i = 1; i <= steps; i++) {
+        x += (Math.random() - .5) * 1.1;
+        main.push([x, top * (1 - i / steps) + (i < steps ? (Math.random() - .5) * .25 : 0), Z]);
+      }
+      const paths = [{ pts: main, w: 1 }];
+      for (let b = 0; b < 1 + Math.floor(Math.random() * 2); b++) {
+        const from = main[2 + Math.floor(Math.random() * 8)];
+        let [bx, by] = from;
+        const dir = Math.random() < .5 ? -1 : 1;
+        const pts = [[bx, by, Z]];
+        for (let i = 0; i < 6; i++) {
+          bx += dir * (.25 + Math.random() * .5);
+          by -= .25 + Math.random() * .45;
+          pts.push([bx, by, Z]);
+        }
+        paths.push({ pts, w: .55 });
+      }
+      boltCore.geometry.dispose();
+      boltGlow.geometry.dispose();
+      boltCore.geometry = ribbon(paths, .045);
+      boltGlow.geometry = ribbon(paths, .32);
+      weather.boltUntil = now + .45;
+    }
+    // Thunder, later and softer the further off; the page flashes too.
+    const pan = 0;
+    play("thunder", { level: seaLevel * (sheet ? .6 : .75 + near * .35), after: sheet ? 1.4 + Math.random() * 1.5 : .25 + (1 - near) * 2, near: sheet ? 0 : near, pan });
+    onWeather?.({ type: "flash", pulses: weather.pulses.map(([t, p]) => [t - now, p]) });
+  };
+  const runWeather = (dt) => {
+    const w = weather;
+    w.left -= dt;
+    if (w.left <= 0) {
+      if (w.phase === "clear") { w.phase = "rain"; w.left = 105 + Math.random() * 30; w.strikeIn = 9 + Math.random() * 6; }
+      else { w.phase = "clear"; w.left = 50 + Math.random() * 30; }
+    }
+    // It builds up and eases off over about ten seconds.
+    const target = w.phase === "rain" ? 1 : 0;
+    w.rain += Math.sign(target - w.rain) * Math.min(Math.abs(target - w.rain), dt / 10);
+    if (w.phase === "rain" && w.rain > .7) {
+      w.strikeIn -= dt;
+      if (w.strikeIn <= 0) { strike(); w.strikeIn = 6 + Math.random() * 12; }
+    }
+    // The flash: each pulse a quick bright burst, dying away.
+    let f = 0;
+    for (const [t0, p] of w.pulses) if (clock >= t0) f = Math.max(f, p * Math.exp(-(clock - t0) * 11));
+    w.flash = f;
+    const boltOn = w.boltUntil > clock;
+    boltCore.visible = boltGlow.visible = boltOn;
+    if (boltOn) {
+      boltCoreMaterial.opacity = Math.min(1, f * 1.4);
+      boltGlowMaterial.opacity = Math.min(.5, f * .5);
+    }
+    const r = w.rain * seaLevel;
+    rain.visible = r > .01;
+    rainMaterial.uniforms.uRain.value = w.rain;
+    rainMaterial.uniforms.uFlash.value = f;
+    oceanMaterial.uniforms.uRain.value = w.rain;
+    oceanMaterial.uniforms.uFlash.value = f;
+    cloudMaterial.uniforms.uRain.value = w.rain;
+    cloudMaterial.uniforms.uFlash.value = f;
+    setRain(r);
+    // Drops on the lens, and on the name.
+    if (r > .05) {
+      w.lensDrops += dt * r * 3.5;
+      w.nameDrops += dt * r * 1.5;
+      if (w.lensDrops >= 1 || w.nameDrops >= 1) {
+        const lens = Math.floor(w.lensDrops), name = Math.floor(w.nameDrops);
+        w.lensDrops -= lens;
+        w.nameDrops -= name;
+        onWeather?.({ type: "drizzle", lens, name });
+      }
+    }
+  };
 
   // ---- Islands: dark domes with glowing contour lines --------------------------
   const islandMaterial = new THREE.ShaderMaterial({
@@ -1012,6 +1287,10 @@ export function createShore({ calm, coarse }) {
   let aspect = 1.6;
   let wave = null;
   let nextWave = 1.4;
+  // One wave in five is a giant: a wall of water that rears up behind the
+  // name, closes out across the whole view and crashes right over it (see
+  // NameSplash.js). (If the surfer's still out on the fifth, the next one.)
+  let sinceGiant = 0;
   let seaLevel = 1;   // how much of the shore is showing, for the sounds
   const SPAN = 9;   // seconds from out past the islands to the shore
   let queued = false;
@@ -1034,7 +1313,7 @@ export function createShore({ calm, coarse }) {
     startWave(true);
     return true;
   };
-  const startWave = (called = false) => {
+  const startWave = (called = false, giant = false) => {
     const halfAtBreak = 2.6 * Math.tan(THREE.MathUtils.degToRad(17.5)) * aspect;
     const pick = Math.random();
     wave = {
@@ -1054,6 +1333,21 @@ export function createShore({ calm, coarse }) {
     };
     // A called wave starts already on its way in.
     if (called) wave.t0 = clock - .2 * wave.span;
+    if (giant) {
+      // A wall of water, peaking in the middle, breaking much closer in,
+      // and dumping all at once rather than peeling. No surfer. Tall enough
+      // that, two units out (just before it breaks), its crest stands almost
+      // as high as the top of the sun or moon behind it: from the eye, the
+      // crest's rise over that distance matches the sun's top over its own.
+      const eye = oceanMaterial.uniforms.uEye.value;
+      const sunTop = (1 - SUN_SINK) * bodyR;
+      const height = Math.max(.34, eye + .9 * (sunTop - eye) * 2 / -SUN_Z);
+      Object.assign(wave, { giant: true, height, x0: (Math.random() - .5) * .25 * halfAtBreak, kl: 1, kr: 1, speed: 30, tilt: (Math.random() - .5) * .03, span: 9.5 });
+      sinceGiant = 0;
+      play("swell", { level: seaLevel * 1.7, after: .5 * wave.span });
+      ride = null;
+      return;
+    }
     // Its rumble, building until it breaks (at tau = .5).
     play("swell", { pan: wave.x0 / halfAtBreak, level: seaLevel, after: (.5 - (clock - wave.t0) / wave.span) * wave.span });
     // Most sets have a surfer out. Those peel slower (a ridable wave) and
@@ -1075,10 +1369,14 @@ export function createShore({ calm, coarse }) {
     } else if (!ride || ride.phase === "gone") ride = null;
   };
   const runWaves = (dt) => {
-    if (!wave && clock >= nextWave) startWave();
+    if (!wave && clock >= nextWave) {
+      sinceGiant++;
+      startWave(false, sinceGiant >= 5 && seaLevel > .9 && (!ride || ride.phase === "gone"));
+    }
     if (!wave) { W2.y = 0; return; }
     const tau = (clock - wave.t0) / wave.span;
-    if (tau >= 1) {
+    // (A giant has rushed past us by .8.)
+    if (tau >= (wave.giant ? .8 : 1)) {
       wave = null;
       W2.y = 0;
       if (queued) {
@@ -1093,18 +1391,45 @@ export function createShore({ calm, coarse }) {
     // It breaks with a crash on its side of the screen; the last of it closes
     // out and washes up the beach.
     const half = 2.6 * Math.tan(THREE.MathUtils.degToRad(17.5)) * aspect;
-    if (tau >= .5 && !wave.broke) { wave.broke = true; play("crash", { pan: wave.x0 / half, level: seaLevel }); }
-    if (tau >= .86 && !wave.closed) { wave.closed = true; play("wash", { level: seaLevel * .8 }); }
+    if (tau >= .5 && !wave.broke && !wave.giant) { wave.broke = true; play("crash", { pan: wave.x0 / half, level: seaLevel }); }
+    if (tau >= (wave.giant ? .62 : .82) && !wave.closed) { wave.closed = true; play("wash", { level: seaLevel * (wave.giant ? 1.3 : .8) }); }
+    // A giant rears up behind the name, breaks as it reaches it, and slams
+    // into it: water thrown off the letters, the name knocked (NameSplash.js),
+    // and the wave rolls on over it (the wash layer) and collapses into
+    // whitewater.
+    if (wave.giant && !wave.hitAt && W2.y > 0 && W2.x >= NAME_Z - .12) {
+      wave.hitAt = clock;
+      wave.broke = true;
+      play("crash", { pan: wave.x0 / half, level: seaLevel * 1.6 });
+      play("drench", { level: seaLevel * 1.3 });
+      hitName();
+      onSplash?.({ crash: true, x: wave.x0 / half });
+    }
     // In from beyond the islands, building as it comes, gone at the shore.
     // We see the water from about 0.7 H out; the name covers the far part,
     // so it breaks close in.
-    W2.x = -6 + 5.5 * tau;
-    W2.y = wave.height * smooth(0, .45, tau) * (1 - smooth(.88, 1, tau)) * smooth(0, .7, clock - wave.born);
+    // Its whitewater runs on right up to us and splashes over the lens (a
+    // giant comes on closer and faster).
+    W2.x = wave.giant ? -6.5 + 9 * tau : -6 + 5.5 * tau + .9 * smooth(.68, 1, tau);
+    W2.y = wave.height * smooth(0, .45, tau) * (1 - (wave.giant ? smooth(.6, .76, tau) : smooth(.95, 1, tau))) * smooth(0, .7, clock - wave.born);
+    // (Once a giant has crashed down, it's whitewater: much lower.)
+    if (wave.hitAt) W2.y *= 1 - .62 * smooth(.45, 1.3, clock - wave.hitAt);
     let r = Math.max(0, tau - .5) * wave.speed;
     if (tau > .85) r += (tau - .85) * 60;   // the last of it closes out
     W2.z = wave.x0 - r * wave.kl;
     W2.w = wave.x0 + r * wave.kr;
-    V2.set(smooth(.48, .55, tau), wave.phase, wave.tilt, smooth(.2, .5, tau));
+    V2.set(wave.giant ? (wave.hitAt ? smooth(0, .35, clock - wave.hitAt) : smooth(.5, .56, tau) * .5) : smooth(.48, .55, tau), wave.phase, wave.tilt, smooth(.2, .5, tau));
+    // It hits the lens as its whitewater runs out under the bottom of the
+    // view: spray and drops on the glass (see NameSplash.js). Bigger waves
+    // splash higher.
+    if (!wave.lens && tau > .5) {
+      if (-W2.x < .42) {
+        wave.lens = true;
+        const power = wave.giant ? 1 : Math.min(.85, .42 + (wave.height - .12) * 4 + Math.random() * .18);
+        play("splash", { level: seaLevel * (wave.giant ? 1.2 : .75) });
+        onSplash?.({ lens: true, power, x: wave.x0 / half });
+      }
+    }
 
     // Spray where the lip lands at each end of the break, and off the whitewater.
     if (V2.x > .05 && W2.y > .01) {
@@ -1112,12 +1437,22 @@ export function createShore({ calm, coarse }) {
       const ends = [];
       if (wave.kl && tau < .85) ends.push(W2.z);
       if (wave.kr && tau < .85) ends.push(W2.w);
-      const burst = dt * (coarse ? 70 : 160);
+      const big = wave.giant ? 1.9 : 1;
+      const burst = dt * (coarse ? 70 : 160) * (wave.giant ? 1.6 : 1);
       for (const ex of ends) {
         for (let n = 0; n < burst; n++) {
           const x = ex + (Math.random() - .5) * .25;
           const z = crestZ(x) + A * .5;
-          emit(x, A * .25, z, (Math.random() - .5) * .3, .25 + Math.random() * .55, .15 + Math.random() * .4, .7 + Math.random() * .7);
+          emit(x, A * .25, z, (Math.random() - .5) * .3 * big, (.25 + Math.random() * .55) * big, (.15 + Math.random() * .4) * big, .7 + Math.random() * .7);
+        }
+      }
+      // Right in front of us, it throws spray up across the whole view.
+      const near = -W2.x;
+      if (near < 1.4 && near > .2) {
+        const hw = near * Math.tan(THREE.MathUtils.degToRad(17.5)) * aspect * 1.1;
+        for (let n = 0; n < burst * .5; n++) {
+          const x = (Math.random() * 2 - 1) * hw;
+          emit(x, A * .35, crestZ(x) + .04, (Math.random() - .5) * .2, (.3 + Math.random() * .5) * big, .15 + Math.random() * .2, .5 + Math.random() * .5);
         }
       }
       const lo = Math.max(W2.z, -6);
@@ -1126,11 +1461,134 @@ export function createShore({ calm, coarse }) {
         for (let n = 0; n < burst * .6; n++) {
           const x = lo + Math.random() * (hi - lo);
           if (brokenAt(x) < .5) continue;
-          emit(x, A * .4, crestZ(x) + .1, (Math.random() - .5) * .15, .08 + Math.random() * .25, .1 + Math.random() * .25, .5 + Math.random() * .6);
+          emit(x, A * .4, crestZ(x) + .1, (Math.random() - .5) * .15, (.08 + Math.random() * .25) * big, (.1 + Math.random() * .25) * big, .5 + Math.random() * .6);
         }
       }
     }
   };
+  // ---- The giant hitting the name -----------------------------------------------
+  // Water thrown off the letters where the wave meets them, at the name's
+  // depth: off each edge of a letter the way it faces (the tops send it up,
+  // the sides out), and towards us. Drawn only on the wash layer, over the
+  // name (layer 1).
+  const IMPACT = coarse ? 600 : 1400;
+  const impactPos = new Float32Array(IMPACT * 3);
+  const impactVel = new Float32Array(IMPACT * 3);
+  const impactLife = new Float32Array(IMPACT);
+  const impactMax = new Float32Array(IMPACT).fill(1);
+  const impactSize = new Float32Array(IMPACT);
+  const impactGeometry = new THREE.BufferGeometry();
+  impactGeometry.setAttribute("position", new THREE.BufferAttribute(impactPos, 3).setUsage(THREE.DynamicDrawUsage));
+  impactGeometry.setAttribute("aLife", new THREE.BufferAttribute(impactLife, 1).setUsage(THREE.DynamicDrawUsage));
+  impactGeometry.setAttribute("aSize", new THREE.BufferAttribute(impactSize, 1).setUsage(THREE.DynamicDrawUsage));
+  const impactMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    // (Premultiplied, over: the wash layer is see-through.)
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    uniforms: { uA, uPx: pointUniforms.uPx, uBufH: { value: 900 } },
+    vertexShader: /* glsl */ `
+      attribute float aLife, aSize;
+      uniform float uPx, uBufH;
+      varying float vLife;
+      void main(){
+        vLife = aLife;
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        // Its size in the water, seen from here (bigger as it comes at us).
+        float s = length(modelViewMatrix[0].xyz) * aSize;
+        gl_PointSize = aLife > 0. ? clamp(s / max(-mv.z, 1.) * projectionMatrix[1][1] * .5 * uBufH, 1.5 * uPx, 60. * uPx) : 0.;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uA;
+      varying float vLife;
+      void main(){
+        if (vLife <= 0.) discard;
+        vec2 c = gl_PointCoord - .5;
+        float d = dot(c, c) * 4.;
+        if (d > 1.) discard;
+        float a = (1. - d) * (1. - d) * min(1., vLife * 1.6) * .7 * uA;
+        gl_FragColor = vec4(vec3(.9, .99, 1.) * a, a);
+      }
+    `
+  });
+  const impact = new THREE.Points(impactGeometry, impactMaterial);
+  impact.frustumCulled = false;
+  impact.layers.set(1);
+  scale.add(impact);
+  let impactNext = 0, impactAlive = 0, impactWas = 0;
+  const throwImpact = (x, y, z, vx, vy, vz, life, size) => {
+    const i = impactNext;
+    impactNext = (impactNext + 1) % IMPACT;
+    impactPos.set([x, y, z], i * 3);
+    impactVel.set([vx, vy, vz], i * 3);
+    impactLife[i] = 1;
+    impactMax[i] = life;
+    impactSize[i] = size;
+  };
+  // Where a point on the screen lands on the name's plane, in the water.
+  const caster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const toLocal = new THREE.Matrix4();
+  const onPlane = (sx, sy, out) => {
+    ndc.set(sx * 2 - 1, 1 - sy * 2);
+    caster.setFromCamera(ndc, camera);
+    const ray = caster.ray.applyMatrix4(toLocal);
+    if (Math.abs(ray.direction.z) < 1e-6) return false;
+    const t = (NAME_Z - ray.origin.z) / ray.direction.z;
+    if (t <= 0) return false;
+    out.copy(ray.origin).addScaledVector(ray.direction, t);
+    return true;
+  };
+  const hitName = () => {
+    const shape = nameShape?.();
+    if (!camera || !shape || !shape.edges.length) return;
+    scale.updateWorldMatrix(true, false);
+    toLocal.copy(scale.matrixWorld).invert();
+    const { x, y, w, h, edges } = shape;
+    const P = new THREE.Vector3();
+    // Off the edges that face up or sideways (the water's behind the ones
+    // facing down); the tops throw the most.
+    const n = Math.min(IMPACT, edges.length);
+    const pick = edges.filter((e) => e.ny < .45);
+    for (let i = 0; i < n; i++) {
+      const e = pick[Math.floor(Math.random() * pick.length)];
+      if (!e || !onPlane(x + e.u * w, y + e.v * h, P)) continue;
+      const up = Math.max(0, -e.ny);
+      const sp = .35 + Math.random() * .55 + up * .35;
+      throwImpact(P.x, P.y, P.z + .01,
+        e.nx * sp * (.6 + Math.random() * .6) + (Math.random() - .5) * .15,
+        (-e.ny * .55 + .55 + Math.random() * .5) * sp,
+        .25 + Math.random() * .9,
+        .7 + Math.random() * .9,
+        .0025 + Math.pow(Math.random(), 4) * .008);
+    }
+  };
+  const runImpact = (dt) => {
+    impactAlive = 0;
+    for (let i = 0; i < IMPACT; i++) {
+      if (impactLife[i] <= 0) continue;
+      impactLife[i] -= dt / impactMax[i];
+      impactVel[i * 3 + 1] -= 1.1 * dt;
+      impactPos[i * 3] += impactVel[i * 3] * dt;
+      impactPos[i * 3 + 1] += impactVel[i * 3 + 1] * dt;
+      impactPos[i * 3 + 2] += impactVel[i * 3 + 2] * dt;
+      if (impactLife[i] > 0) impactAlive++;
+    }
+    // (Uploaded while any are flying, and once more as the last goes.)
+    if (impactAlive || impactWas) {
+      impactGeometry.attributes.position.needsUpdate = true;
+      impactGeometry.attributes.aLife.needsUpdate = true;
+      impactGeometry.attributes.aSize.needsUpdate = true;
+    }
+    impactWas = impactAlive;
+  };
+
   const runSpray = (dt) => {
     for (let i = 0; i < SPRAY; i++) {
       if (sprayLife[i] <= 0) continue;
@@ -1339,7 +1797,47 @@ export function createShore({ calm, coarse }) {
     if (ride.waveT > 1.5) { ride.waveT = -1; return false; }
     return true;
   };
+  // ---- Wake ------------------------------------------------------------------------
+  // His track on the water, a point every few centimetres: on the wave
+  // face it's kept relative to the crest, so it rides in with the wave; off
+  // it, it stays put. And rings where he lands, falls in, or paddles.
+  const WAKE = 32;
+  let track = [];   // { x, z, off, t, s } (off: from the crest, while on the wave)
+  const ripples = [];
+  let rippleNext = 0;
+  const ripple = (x, z, s = 1) => {
+    oceanMaterial.uniforms.uRipple.value[rippleNext].set(x, z, clock, Math.min(1, s));
+    rippleNext = (rippleNext + 1) % 8;
+  };
+  const runWake = () => {
+    const phase = ride?.phase;
+    const strength = phase === "ride" ? 1 : phase === "out" ? .75 : phase === "swim" && ride.moving ? .35 : 0;
+    const last = track[track.length - 1];
+    if (strength > 0) {
+      const onWave = phase === "ride" && wave;
+      if (!last || last.s === 0 || Math.hypot(ride.x - last.x, ride.z - (last.off !== undefined && wave ? crestZ(last.x) + last.off : last.z)) > .025 || clock - last.t > .12) {
+        track.push({ x: ride.x, z: ride.z, off: onWave ? ride.z - crestZ(ride.x) : undefined, t: clock, s: strength });
+      }
+    } else if (last && last.s > 0) track.push({ ...last, t: clock, s: 0 });
+    // When the wave goes, what was on it stays where it was.
+    for (const p of track) if (p.off !== undefined && (!wave || p.t < (wave?.t0 ?? 0))) { p.off = undefined; }
+    track = track.filter((p) => clock - p.t < 3.2).slice(-WAKE);
+    const u = oceanMaterial.uniforms;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < WAKE; i++) {
+      const p = track[i];
+      if (!p) { u.uWake.value[i].set(0, 0, -99, 0); continue; }
+      const z = p.off !== undefined && wave ? crestZ(p.x) + p.off : p.z;
+      if (p.off !== undefined && wave) p.z = z;
+      u.uWake.value[i].set(p.x, z, p.t, p.s);
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+    }
+    // (Only the pixels near it do the work.)
+    if (track.length > 1) u.uWakeBox.value.set(x0 - .45, z0 - .45, x1 + .45, z1 + .45);
+    else u.uWakeBox.value.set(0, 0, 0, 0);
+  };
   const splash = (x, y, z, n, power = 1) => {
+    ripple(x, z, .5 + .4 * Math.min(1.5, n / 30) * power);
     for (let i = 0; i < n; i++) emit(x + (Math.random() - .5) * .05 * power, y, z + (Math.random() - .5) * .03, (Math.random() - .5) * .4 * power, (.2 + Math.random() * .6) * power, (Math.random() - .3) * .3 * power, .5 + Math.random() * .6);
   };
 
@@ -1455,6 +1953,13 @@ export function createShore({ calm, coarse }) {
       ride.yaw = yaw;
       show(ride.x, ride.y + .004, ride.z, qA.setFromEuler(euler.set(lean, yaw, roll)), opacity);
       boardUnder();
+      // Spray off the rail as he carves: more the harder he turns.
+      if (ride.phase === "ride" && drop >= 1) {
+        const turn = Math.abs(Math.cos(ride.t * 2.3 + ride.seed));
+        for (let n = 0; n < dt * 160 * turn * turn; n++) {
+          emit(ride.x - ride.dir * .035, ride.y + .005, ride.z + .015, -ride.dir * (.08 + Math.random() * .3) + (Math.random() - .5) * .1, .15 + Math.random() * .4 * turn, .1 + Math.random() * .25, .35 + Math.random() * .4);
+        }
+      }
       // A little wake off the tail of the board.
       if (Math.random() < dt * 40) emit(ride.x - ride.dir * .03, ride.y, ride.z + .01, -ride.dir * (.05 + Math.random() * .1), .05 + Math.random() * .12, .05, .4 + Math.random() * .3);
       // How it ends.
@@ -1584,7 +2089,10 @@ export function createShore({ calm, coarse }) {
       ride.x += Math.sign(dx) * Math.min(Math.abs(dx), speed * dt);
       ride.z += (-2.6 - ride.z) * Math.min(1, dt * .4);
       const moving = Math.abs(dx) > .01;
+      ride.moving = moving;
       if (moving) ride.face = Math.sign(dx);
+      // A ring for each stroke.
+      if (moving && clock > (ride.stroke ?? 0)) { ride.stroke = clock + .55 + Math.random() * .2; ripple(ride.x + (Math.random() - .5) * .04, ride.z + .02, .35); }
       const face = ride.face || ride.dir;
       const surf = swellAt(ride.x, ride.z);
       ride.y = surf;
@@ -1666,6 +2174,7 @@ export function createShore({ calm, coarse }) {
   const layout = ({ W, H, px }) => {
     unit = H;
     aspect = W / H;
+    rainMaterial.uniforms.uHalf.value = Math.tan(THREE.MathUtils.degToRad(17.5)) * aspect * 1.15;
     scale.scale.setScalar(H);
     pointUniforms.uPx.value = px;
     // Half the view's width at each island's distance (FOV 35°).
@@ -1697,7 +2206,7 @@ export function createShore({ calm, coarse }) {
   // sea: 0 hidden → 1 shown; floorY: sea level (world y); sky: 0 day … 1 night.
   const update = (sea, dt, floorY, sky = 1) => {
     group.visible = sea > .002;
-    if (!group.visible) return;
+    if (!group.visible) { setRain(0); return; }
     if (sky !== night) { night = sky; applySky(); }
     seaLevel = Math.min(1, sea);
     clock += dt * (calm ? .25 : 1);
@@ -1706,11 +2215,14 @@ export function createShore({ calm, coarse }) {
     if (!calm) runWaves(Math.min(dt, .05));
     lip.visible = W2.y > 0;
     if (!calm) runSurfer(Math.min(dt, .05), wave ? (clock - wave.t0) / wave.span : 1);
+    if (!calm) runWake();
     runSpray(Math.min(dt, .05));
+    if (!calm) runImpact(Math.min(dt, .05));
     const nightK = pointUniforms.uNight.value;
     if (!calm) sleigh.update(Math.min(dt, .05), aspect, seaLevel, nightK);
     birdDay.value = 1 - nightK;
-    if (!calm) birds.update(Math.min(dt, .05), aspect, 1 - nightK, seaLevel);
+    if (!calm) birds.update(Math.min(dt, .05), aspect, weather.rain > .2 ? 0 : 1 - nightK, seaLevel);
+    if (!calm) runWeather(Math.min(dt, .05));
     uA.value = sea;
     group.position.y = floorY;
     // Eye height above the water, in the ocean's units (× H).
@@ -1724,6 +2236,13 @@ export function createShore({ calm, coarse }) {
     sunGeometry.dispose();
     sunMaterial.dispose();
     moonMaterial.dispose();
+    rainGeometry.dispose();
+    rainMaterial.dispose();
+    boltCore.geometry.dispose();
+    boltGlow.geometry.dispose();
+    boltCoreMaterial.dispose();
+    boltGlowMaterial.dispose();
+    setRain(0);
     cloudGeometry.dispose();
     cloudMaterial.dispose();
     surferRig.dispose();
@@ -1741,8 +2260,31 @@ export function createShore({ calm, coarse }) {
     lipGeometry.dispose();
     lipMaterial.dispose();
     sprayGeometry.dispose();
+    impactGeometry.dispose();
+    impactMaterial.dispose();
     sprayMaterial.dispose();
   };
   const setPixelRatio = (px) => { pointUniforms.uPx.value = px; };
-  return { group, layout, update, setPixelRatio, summon, dispose };
+  // The wash layer: wanted while a giant is at or past the name, or its
+  // water is still flying; and switched on for its draw.
+  const washOn = () => !!(group.visible && ((wave?.giant && W2.y > .005 && W2.x > NAME_Z - .4) || impactAlive));
+  const setOverlay = (on, bufH) => {
+    oceanMaterial.uniforms.uOverlay.value = on ? 1 : 0;
+    if (bufH) impactMaterial.uniforms.uBufH.value = bufH;
+  };
+  // (Dev: rain now, and a strike.)
+  const rainNow = () => {
+    if (calm) return false;
+    weather.phase = "rain";
+    weather.left = 120;
+    return true;
+  };
+  // (Dev: a giant now.)
+  const giant = () => {
+    if (calm) return false;
+    wave = null;
+    startWave(false, true);
+    return true;
+  };
+  return { group, layout, update, setPixelRatio, washOn, setOverlay, summon, giant, rainNow, strike: () => strike(true), weather: () => weather, dispose };
 }

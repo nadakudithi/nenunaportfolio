@@ -11,6 +11,8 @@ import MetallicButton from "@/components/ui/metallic-button";
 import { ArrowRight, ArrowUp, ArrowUpRight, CaretRight, Check, Moon, StarFour, Sun } from "@phosphor-icons/react";
 import { createGlitter } from "./components/Glitter";
 import { createStageGL } from "./components/StageGL";
+import { createNameSplash, createLensSplash } from "./components/NameSplash";
+import { createDropLayer } from "./components/Drops";
 import * as sfx from "./components/sfx";
 
 gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
@@ -58,28 +60,27 @@ const projects = [
   { id: "05", title: "BigBasket", summary: "Less thinking, faster shopping: reimagining BigBasket with combos and recipes.", note: "Concept project", sector: "E-commerce · Product design", tone: "#ff4f9a", thumbnail: "/media/work/Work%20Discs/05-BigBasket%20Thumbnail-1024.jpg" }
 ].map((project) => ({ ...project, slug: project.title.toLowerCase().replaceAll(" ", "-") }));
 
+// A clip with collage: two or four clips playing together in one frame, side by
+// side or in a 2 × 2 grid (portrait: each shown whole).
 const reel = [
-  { title: "Adding Items Galaxy", src: "Adding%20Items%20Galaxy.mp4" },
+  { title: "Galaxy Feature Trial", collage: ["Adding%20Items%20Galaxy.mp4", "Color%20Changin%20Galaxy.mp4"] },
   { title: "Agentic Water Showcase", src: "Agentic%20Water%20Showcase.mp4" },
   { title: "AI Chat", src: "AI%20chat.mp4" },
   { title: "AI Voice", src: "AI%20Voice.mp4", portrait: true },
   { title: "Ticket Click", src: "Ticket%20Click.mp4" },
-  { title: "Apex Liquid Metal", src: "Apex%20Liq%20Met.mp4" },
+  { title: "Liquid Metal & Shine", collage: ["Apex%20Liq%20Met.mp4", "Insta%20%20Shine.mp4", "Valo%20Liq%20Met.mp4", "Youtube%20Shine.mp4"] },
   { title: "Light On", src: "Light%20on.mp4", portrait: true },
-  { title: "Brain Dump", src: "Brain%20Dump.mp4", portrait: true },
-  { title: "Calendar", src: "Calendar.mp4", portrait: true },
+  { title: "Brain Dump & Calendar", collage: ["Brain%20Dump.mp4", "Calendar.mp4"], portrait: true },
   { title: "Card Change", src: "Card%20Change.mp4" },
-  { title: "Color Changing Galaxy", src: "Color%20Changin%20Galaxy.mp4" },
   { title: "Goku Video", src: "Goku%20Vdieo.mp4" },
-  { title: "Instagram Shine", src: "Insta%20%20Shine.mp4" },
   { title: "Me Shouting", src: "Me%20Shouting.mp4" },
   { title: "Ongoing Cards", src: "Ongoing%20Cards.mp4", portrait: true },
   { title: "Payment Made", src: "Payment%20Made.mp4" },
-  { title: "SpongeBob", src: "Spongebob.mp4" },
-  { title: "Timer Running", src: "Timer%20Running.mp4", portrait: true },
-  { title: "Valorant Liquid Metal", src: "Valo%20Liq%20Met.mp4" },
-  { title: "YouTube Shine", src: "Youtube%20Shine.mp4" }
-].map((clip) => ({ ...clip, src: "/media/gallery/Strip%20Content/" + clip.src }));
+  { title: "SpongeBob", src: "Spongebob.mp4" }
+].map((clip) => {
+  const at = (src) => "/media/gallery/Strip%20Content/" + src;
+  return clip.collage ? { ...clip, collage: clip.collage.map(at) } : { ...clip, src: at(clip.src) };
+});
 
 const ABOUT = "/media/about/All%20my%20about/";
 const polaroids = [
@@ -214,7 +215,10 @@ function ChangeWord() {
   const idle = () => {
     clear();
     later(function tick() {
-      if (!run.current.hovered && run.current.seen && !document.hidden && !reduced()) step(true);
+      // (The stage is pinned, so the hero stays "in view" after it fades:
+      // its own visibility says whether it's showing.)
+      const shown = buttonRef.current && getComputedStyle(buttonRef.current).visibility !== "hidden";
+      if (!run.current.hovered && run.current.seen && shown && !document.hidden && !reduced()) step(true);
       later(tick, AUTO);
     }, AUTO);
   };
@@ -222,32 +226,49 @@ function ChangeWord() {
     if (fx.surf?.()) sfx.play("surf");
   };
 
+  // Still really under the pointer? Scrolling away with the wheel fades the
+  // hero out from under a pointer that hasn't moved, and then no
+  // pointerleave ever comes: without this the fast cycle (and its sound) ran
+  // on in every section after.
+  const stillHovered = () => {
+    const button = buttonRef.current;
+    if (!button || document.hidden || !button.matches(":hover")) return false;
+    const box = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !!hit && button.contains(hit);
+  };
+  // The fast cycle while hovered, a word (and a blip) every FAST ms.
+  const cycle = () => {
+    if (!run.current.hovered) return;
+    if (!stillHovered()) { leave(); return; }
+    step();
+    later(cycle, FAST);
+  };
+  const leave = () => {
+    run.current.hovered = false;
+    buttonRef.current?.classList.remove("is-live");
+    // Carry on from here at the easy pace.
+    idle();
+  };
   const start = (event) => {
     if (event.pointerType === "touch" || run.current.hovered) return;
     run.current.hovered = true;
     buttonRef.current?.classList.add("is-live");
     clear();
     surf();
-    const cycle = () => {
-      if (!run.current.hovered) return;
-      step();
-      later(cycle, FAST);
-    };
-    cycle();
+    step();
+    later(cycle, FAST);
   };
   const stop = (event) => {
     if (event.pointerType === "touch" || !run.current.hovered) return;
-    run.current.hovered = false;
-    buttonRef.current?.classList.remove("is-live");
-    // Carry on from here at the easy pace.
-    idle();
+    leave();
   };
   // Tap, click or Enter: one word on, and a wave.
   const click = () => {
     clear();
     step();
     surf();
-    if (run.current.hovered) later(function cycle() { if (!run.current.hovered) return; step(); later(cycle, FAST); }, FAST);
+    if (run.current.hovered) later(cycle, FAST);
     else idle();
   };
 
@@ -558,7 +579,36 @@ export default function Home() {
       glitchTimer = window.setTimeout(glitch, twice ? 480 + Math.random() * 300 : 2200 + Math.random() * 4300);
     };
     glitchTimer = window.setTimeout(glitch, 1800);
-    const gl = glRef.current ? createStageGL(glRef.current, { intro }) : null;
+    // Every wave splashes over the lens as it runs in, and a giant now and
+    // then crashes over the name too (see NameSplash.js).
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    const drops = createDropLayer({ coarse: coarsePointer });
+    const splash = createNameSplash(stage.querySelector(".st-name"), { coarse: coarsePointer, drops });
+    const lens = createLensSplash({ coarse: coarsePointer, drops });
+    const onSplash = (event) => {
+      if (document.hidden || window.scrollY > window.innerHeight * .6) return;
+      if (event.lens) lens.hit(event);
+      else splash?.hit(event);
+    };
+    // Rain now and then (Shore.js): drops on the lens and the name, and
+    // lightning lighting up the whole page for a moment.
+    const flash = document.createElement("div");
+    flash.className = "st-flash";
+    flash.setAttribute("aria-hidden", "true");
+    document.body.appendChild(flash);
+    const onWeather = (event) => {
+      if (document.hidden || window.scrollY > window.innerHeight * .6) return;
+      if (event.type === "drizzle") {
+        if (event.lens) lens.drizzle(event.lens);
+        if (event.name) splash?.drizzle(event.name);
+      } else if (event.type === "flash") {
+        event.pulses.forEach(([delay, power]) => flash.animate(
+          [{ opacity: 0 }, { opacity: Math.min(.3, power * .3), offset: .12 }, { opacity: 0 }],
+          { duration: 420, delay: delay * 1000, easing: "ease-out" }
+        ));
+      }
+    };
+    const gl = glRef.current ? createStageGL(glRef.current, { intro, onSplash, onWeather, nameShape: () => splash?.outline() }) : null;
     if (gl) stage.classList.add("has-gl");
     fx.music = gl ? gl.setMusic : null;
     fx.surf = gl ? gl.surf : null;
@@ -577,6 +627,7 @@ export default function Home() {
     const unscroll = () => { if (stage.scrollTop || stage.scrollLeft) stage.scrollTo(0, 0); };
     stage.addEventListener("scroll", unscroll);
     if (gl && process.env.NODE_ENV !== "production") window.__stageGL = gl;
+    if (process.env.NODE_ENV !== "production") window.__splash = { name: splash, lens, drops };
 
     // Inertial scrolling; the native scroll position still drives everything.
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -743,7 +794,7 @@ export default function Home() {
 
         // The GL drum draws the strip; the DOM one stays for layout and fallback.
         gl?.setReel({
-          items: frames.map((frame) => ({ el: frame.querySelector("video, img"), contain: frame.classList.contains("is-portrait") })),
+          items: frames.map((frame) => ({ el: frame.querySelector(".st-collage, video, img"), contain: frame.classList.contains("is-portrait") })),
           centres: frameCentres,
           captions: frames.map((frame) => frame.querySelector("figcaption").textContent),
           fw,
@@ -960,7 +1011,7 @@ export default function Home() {
         }
 
         // ---- 3. Portrait shrinks into frame one; lights up ------------------
-        // ---- "That's me": a focus box snaps onto the face, with a tag ---------
+        // ---- "Yep, that's me!": a focus box snaps onto the face, with a tag ---------
         // Box round the face on the full-screen portrait; the tag sits beside it
         // (below it on phones).
         const faceW = FACE.width * iw * 1.25;
@@ -1088,7 +1139,7 @@ export default function Home() {
 
         const galleryStart = tl.labels.gallery - .7;
         const reelBar = q(".st-reel-bar i")[0];
-        const frameVideos = frames.map((frame) => frame.querySelector("video"));
+        const frameVideos = frames.map((frame) => [...frame.querySelectorAll("video")]);
         const polaroidVideos = q(".st-polaroid video");
 
         // ---- Things that follow the playhead ---------------------------------
@@ -1135,11 +1186,13 @@ export default function Home() {
           const beltLive = time > galleryStart && time < workEnd + .6;
 
           if (P) P.reelX = -beltX;
-          frameVideos.forEach((video, index) => {
+          frameVideos.forEach((videos, index) => {
             const offset = Math.abs(frameCentres[index] + beltX);
-            // Load a little ahead so frames turning into view aren't blank.
-            if (video && beltLive && offset < frameStep * 2.6 && video.preload === "none") video.preload = "auto";
-            setVideo(video, beltLive && offset < Math.max(W / 2 + fw / 2, frameStep * 1.3));
+            videos.forEach((video) => {
+              // Load a little ahead so frames turning into view aren't blank.
+              if (beltLive && offset < frameStep * 2.6 && video.preload === "none") video.preload = "auto";
+              setVideo(video, beltLive && offset < Math.max(W / 2 + fw / 2, frameStep * 1.3));
+            });
           });
 
           // Now-playing readout.
@@ -1298,6 +1351,10 @@ export default function Home() {
       fx.music = null;
       fx.burst = null;
       fx.surf = null;
+      splash?.dispose();
+      lens.dispose();
+      drops?.dispose();
+      flash.remove();
       fx.sky = null;
       uninstallSounds();
       glitter?.dispose();
@@ -1345,12 +1402,11 @@ export default function Home() {
             <img src={PHOTO} alt="Sri Harsha in a sequinned jacket and light-up visor" decoding="async" />
             <div className="st-photo-shade" aria-hidden="true" />
           </div>
-          {/* Once the portrait is revealed: a focus box on the face, "That's me". */}
+          {/* Once the portrait is revealed: a focus box on the face, "Yep, that's me!". */}
           <div className="st-me" aria-hidden="true">
             <span className="st-me-box"><i /><i /><i /><i /></span>
             <span className="st-me-tag">
-              <small>Found you</small>
-              <b>That&apos;s me</b>
+              <b>Yep, that&apos;s me!</b>
               <em>Sri Harsha · Product Designer</em>
             </span>
           </div>
@@ -1399,8 +1455,14 @@ export default function Home() {
                 <figcaption>SH–00 <CaretRight className="ph-i" weight="fill" aria-hidden="true" /> PORTRAIT</figcaption>
               </figure>
               {reel.map((clip, index) => (
-                <figure className={"st-frame" + (clip.portrait ? " is-portrait" : "")} key={clip.src}>
-                  <video src={clip.src} muted loop playsInline preload="none" aria-label={clip.title} />
+                <figure className={"st-frame" + (clip.portrait ? " is-portrait" : "")} key={clip.title}>
+                  {clip.collage ? (
+                    <div className="st-collage" role="group" aria-label={clip.title}>
+                      {clip.collage.map((src) => <video src={src} key={src} muted loop playsInline preload="none" />)}
+                    </div>
+                  ) : (
+                    <video src={clip.src} muted loop playsInline preload="none" aria-label={clip.title} />
+                  )}
                   <figcaption>SH–{String(index + 1).padStart(2, "0")} <CaretRight className="ph-i" weight="fill" aria-hidden="true" /> {clip.title.toUpperCase()}</figcaption>
                 </figure>
               ))}
