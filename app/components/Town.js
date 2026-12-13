@@ -872,7 +872,7 @@ export function createTown({ route, stops, segs, uniforms, coarse, calm, body })
     return [x, y, Math.atan2(ty, tx)];
   };
   const buildCars = () => {
-    const COUNT = coarse ? 280 : 700;
+    const COUNT = coarse ? 60 : 150;
     for (let k = 0; k < COUNT; k++) {
       const car = {
         i: GX0 + Math.floor(Math.random() * (GX1 - GX0)),

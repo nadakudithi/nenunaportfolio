@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { gsap } from "gsap";
 import Lenis from "lenis";
-import { ScrollToPlugin, ScrollTrigger } from "gsap/all";
+import { ScrollToPlugin } from "gsap/ScrollToPlugin";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Turntable, { records as RECORDS } from "./components/Turntable";
 import MetallicButton from "@/components/ui/metallic-button";
 import { ArrowRight, ArrowUp, ArrowUpRight, CaretRight, Check, Moon, StarFour, Sun } from "@phosphor-icons/react";
@@ -13,6 +14,7 @@ import { createGlitter } from "./components/Glitter";
 import { createStageGL } from "./components/StageGL";
 import { createNameSplash, createLensSplash } from "./components/NameSplash";
 import { createDropLayer } from "./components/Drops";
+import { createRopeRail } from "./components/RopeRail";
 import * as sfx from "./components/sfx";
 
 gsap.registerPlugin(ScrollTrigger, ScrollToPlugin);
@@ -298,7 +300,7 @@ function ChangeWord() {
 
 // Scroll-driven UI state lives outside React, so a chapter, clip or record
 // change re-renders only the small pieces that show it, not the whole stage.
-const uiStart = { chapter: "top", clip: -1, work: -1, shown: 0 };
+const uiStart = { chapter: "top", clip: -1, work: -1, shown: 0, live: false, tone: "" };
 const ui = (() => {
   let state = uiStart;
   const listeners = new Set();
@@ -318,15 +320,96 @@ const ui = (() => {
 })();
 const useUi = (key) => useSyncExternalStore(ui.subscribe, () => ui.get()[key], () => uiStart[key]);
 
+// ---- The chapter rail: a ball-chain from a mirror ball, a bead per chapter ---
+// Three.js and simulated (see RopeRail.js), with a little one of the orange
+// dancer on it. Scrolling up he climbs it (hands and legs), scrolling down he
+// slides, and he stops to wave and call out each chapter he reaches. Left
+// alone he dangles; with a record on he dances on it. Hover for the chapter
+// names; click a bead and he goes there.
+const railState = { target: 0, analyser: null, slideUntil: 0 };
+const RAIL_SAYS = ["Hey!", "Who's this?", "Roll it!", "The work!", "Off duty!", "Let's talk!"];
+// The page's progress → his place on the rope: on a chapter's knot when it
+// starts, halfway down to the next one halfway through it.
+const rungAt = (p, starts) => {
+  const last = starts.length - 1;
+  let k = last;
+  while (k > 0 && p < starts[k]) k--;
+  if (k === last) return 1;
+  return (k + Math.min(1, Math.max(0, (p - starts[k]) / Math.max(.0001, starts[k + 1] - starts[k])))) / last;
+};
+
 function ChapterRail({ jump }) {
   const chapter = useUi("chapter");
+  const live = useUi("live");
+  const tone = useUi("tone");
+  const navRef = useRef(null);
+  const canvasRef = useRef(null);
+  const sayRef = useRef(null);
+  const links = useRef([]);
+  // What the rope's loop reads each frame.
+  const ctl = useRef({ live: false, tone: "", active: 0, waveUntil: 0, hover: false }).current;
+  const active = Math.max(0, chapters.findIndex((item) => item.id === chapter));
+  ctl.live = live;
+  ctl.tone = tone;
+  ctl.active = active;
+
+  // A new chapter: he waves and calls it out (after a jump, only where he lands).
+  const greeted = useRef(-1);
+  useEffect(() => {
+    const first = greeted.current < 0;
+    greeted.current = active;
+    const say = sayRef.current;
+    if (first || !say) return;
+    let off = 0;
+    const greet = () => {
+      ctl.waveUntil = performance.now() + 1700;
+      say.firstChild.textContent = RAIL_SAYS[active];
+      say.classList.remove("is-on");
+      void say.offsetWidth;
+      say.classList.add("is-on");
+      off = window.setTimeout(() => say.classList.remove("is-on"), 1700);
+    };
+    const on = window.setTimeout(greet, Math.max(0, railState.slideUntil - performance.now()));
+    return () => { window.clearTimeout(on); window.clearTimeout(off); };
+  }, [active, ctl]);
+
+  // The rope (three.js), made once the rail is on screen (it's hidden on phones).
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 760px)");
+    let rail = null;
+    const start = () => {
+      if (rail || !wide.matches || !canvasRef.current) return;
+      rail = createRopeRail({ canvas: canvasRef.current, zone: navRef.current, knots: links.current, say: sayRef.current, ctl, state: railState, count: chapters.length });
+    };
+    start();
+    wide.addEventListener("change", start);
+    return () => { wide.removeEventListener("change", start); rail?.dispose(); };
+  }, [ctl]);
+
   return (
-    <nav className="st-chapters" aria-label="Chapters">
-      {chapters.map((item) => (
-        <a key={item.id} href={"#" + item.id} onClick={jump(item.id)} className={chapter === item.id ? "is-active" : ""}>
-          <span>{item.label}</span><i aria-hidden="true" />
+    <nav
+      ref={navRef}
+      className={"st-chapters" + (live ? " is-live" : "")}
+      aria-label="Chapters"
+      onPointerEnter={() => { ctl.hover = true; }}
+      onPointerLeave={() => { ctl.hover = false; }}
+    >
+      <canvas className="st-rope-gl" ref={canvasRef} aria-hidden="true" />
+      <div className="st-rope-zone" aria-hidden="true" />
+      {chapters.map((item, index) => (
+        <a
+          key={item.id}
+          ref={(el) => { links.current[index] = el; }}
+          href={"#" + item.id}
+          onClick={jump(item.id)}
+          className={"st-knot" + (index === active ? " is-active" : "") + (index < active ? " is-passed" : "")}
+          aria-current={index === active ? "true" : undefined}
+          style={{ "--i": index }}
+        >
+          <span className="st-knot-name">{item.label}</span>
         </a>
       ))}
+      <span className="st-mini-say" ref={sayRef} aria-hidden="true"><span /></span>
     </nav>
   );
 }
@@ -380,7 +463,7 @@ function WorkCaption() {
 }
 
 const EMAIL = "nadakudithiharsha@gmail.com";
-const PHONE = "+91 863918062";
+const PHONE = "+91 86391 80362";
 // Word by word for the reveal; the last two stay together so "me." never strands.
 const FINALE_WORDS = ["Talk", "to", "me", "before", "someone", "else", "hires me."];
 
@@ -509,9 +592,15 @@ export default function Home() {
   const api = useRef({ jump: () => {} });
   const wasPlaying = useRef(false);
   const glitterRef = useRef(null);
+  // The deck's controls (for the dancer, who'll put a record on himself if
+  // nobody does) and the bubble for what he shouts.
+  const deckApi = useRef(null);
+  const shoutRef = useRef(null);
   const onMusic = (music) => {
     fx.music?.(music);
     fx.tone = music.tone;
+    railState.analyser = music.playing ? music.analyser : null;
+    ui.set({ live: !!(music.playing && music.tone), tone: music.playing && music.tone ? music.tone : "" });
     // The contact copy's accents take the record's colours while it plays.
     const finale = stageRef.current?.querySelector(".st-finale");
     if (finale) {
@@ -608,7 +697,7 @@ export default function Home() {
         ));
       }
     };
-    const gl = glRef.current ? createStageGL(glRef.current, { intro, onSplash, onWeather, nameShape: () => splash?.outline() }) : null;
+    const gl = glRef.current ? createStageGL(glRef.current, { intro, onSplash, onWeather, nameShape: () => splash?.outline(), deck: deckApi, shout: shoutRef.current }) : null;
     if (gl) stage.classList.add("has-gl");
     fx.music = gl ? gl.setMusic : null;
     fx.surf = gl ? gl.surf : null;
@@ -1142,9 +1231,15 @@ export default function Home() {
         const frameVideos = frames.map((frame) => [...frame.querySelectorAll("video")]);
         const polaroidVideos = q(".st-polaroid video");
 
+        // The chapter rail: where each chapter starts, so the little dancer
+        // can be on its rung as it begins.
+        const railStarts = chapters.map((item) => (tl.labels[item.id] ?? 0) / tl.duration());
+
         // ---- Things that follow the playhead ---------------------------------
         const sync = () => {
           const time = tl.time();
+          const p = time / tl.duration();
+          railState.target = rungAt(p, railStarts);
 
           // The drop: starts when the scroll reaches it, then runs on its own.
           if (drop) {
@@ -1276,6 +1371,7 @@ export default function Home() {
           const distance = Math.abs(window.scrollY - y) / H;
           const duration = gsap.utils.clamp(.8, 2.6, distance * .12);
           jumpingUntil = performance.now() + duration * 1000 + 300;
+          railState.slideUntil = jumpingUntil;
           releaseDrop();
           // A jump crosses many chapters: one whoosh, not a string of them.
           sfx.play("chapter");
@@ -1499,6 +1595,7 @@ export default function Home() {
           </section>
 
           <canvas className="st-glitter" ref={glitterRef} aria-hidden="true" />
+          <div className="st-shout" ref={shoutRef} aria-hidden="true"><span /></div>
 
           <section className="st-finale" id="contact" aria-label="Contact">
             <div className="st-finale-inner">
@@ -1521,7 +1618,7 @@ export default function Home() {
                 </ol>
               </div>
               <div className="st-finale-deck" onPointerOver={recordSparkle}>
-                <Turntable className="st-turntable" onMusic={onMusic} />
+                <Turntable className="st-turntable" onMusic={onMusic} controlRef={deckApi} />
                 <p className="st-deck-hint">Load a record and drop the needle. The room plays along.</p>
               </div>
             </div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { gsap } from "gsap";
-import { Flip } from "gsap/all";
+import { Flip } from "gsap/Flip";
 import { play, setCrackle } from "./sfx";
 
 gsap.registerPlugin(Flip);
@@ -21,7 +21,9 @@ export const records = [
 // The interactive deck: load a record, drag the tonearm down (or press Start)
 // to play, scratch the platter, turn the volume dial. onMusic hears what's
 // playing (an analyser and the record's colour) so the room can dance to it.
-export default function Turntable({ className = "", onMusic }) {
+// controlRef, if given, lets the dancer work the deck himself: load(i) a
+// record, drop() the needle, and see what's loaded / mid-flight / playing.
+export default function Turntable({ className = "", onMusic, controlRef }) {
   const [record, setRecord] = useState(null), [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(.72);
   const platterRef = useRef(null);
@@ -40,6 +42,8 @@ export default function Turntable({ className = "", onMusic }) {
   const audioGraph = useRef(null);
   const onMusicRef = useRef(onMusic);
   onMusicRef.current = onMusic;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
 
   // Route the deck through an analyser. Made on the first press (browsers only
   // let audio start from a gesture); an element can only be wired up once.
@@ -89,7 +93,8 @@ export default function Turntable({ className = "", onMusic }) {
         if (audio.dataset.playback === "playing") {
           gsap.to(audio, { volume: volumeRef.current, duration: .9, ease: "power1.out" });
         }
-      }).catch(() => {});
+        // (The browser wouldn't let it start: lift the needle back off.)
+      }).catch((error) => { if (error?.name === "NotAllowedError") setPlaying(false); });
     } else {
       if (audio.paused) {
         audio.volume = 0;
@@ -360,6 +365,38 @@ export default function Turntable({ className = "", onMusic }) {
     if (recordSwapLocked.current) { pendingPlay.current = !pendingPlay.current; return; }
     setPlaying((value) => !value);
   };
+  // The needle swung over onto the record (the dancer's doing), then play,
+  // at startVolume if given (he starts it quiet and turns it up himself).
+  const dropNeedle = (startVolume) => {
+    if (loadedRecordRef.current === null || recordSwapLocked.current || drag.current.active) return false;
+    ensureAnalyser();
+    if (Number.isFinite(startVolume)) {
+      volumeRef.current = gsap.utils.clamp(0, 1, startVolume);
+      setVolume(volumeRef.current);
+    }
+    play("grab");
+    const arm = tonearmRef.current;
+    const done = () => { arm?.style.removeProperty("transform"); setPlaying(true); };
+    if (!arm || prefersReducedMotion()) { done(); return true; }
+    gsap.killTweensOf(arm);
+    gsap.fromTo(arm, { rotation: -12 }, { rotation: 22, duration: .75, ease: "power2.inOut", onComplete: done });
+    return true;
+  };
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      count: records.length,
+      load: (index) => { if (loadedRecordRef.current === null && !recordSwapLocked.current) loadRecord(index); },
+      drop: dropNeedle,
+      // (Never while someone's turning the knob themselves.)
+      volume: () => volumeRef.current,
+      setVolume: (value) => { if (!volumeDrag.current.active) setTurntableVolume(value); },
+      loaded: () => loadedRecordRef.current,
+      busy: () => recordSwapLocked.current,
+      playing: () => playingRef.current
+    };
+  });
+  useEffect(() => () => { if (controlRef) controlRef.current = null; }, [controlRef]);
   const track = record === null ? null : records[record];
 
   return (

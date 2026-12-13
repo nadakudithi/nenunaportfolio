@@ -9,6 +9,7 @@ import { createMazeJourney } from "./MazeJourney";
 import { createShore } from "./Shore";
 import { createDancer } from "./Dancer";
 import { createPeeker } from "./Peeker";
+import { isEnabled as soundOn } from "./sfx";
 
 /*
   The stage's WebGL layer.
@@ -147,7 +148,7 @@ function makeEnvironment(renderer) {
 }
 
 // scenery: "shore" (digital ocean and palms behind the name) or "record".
-export function createStageGL(canvas, { intro = "maze", scenery = intro === "trace" ? "record" : "shore", onSplash, onWeather, nameShape } = {}) {
+export function createStageGL(canvas, { intro = "maze", scenery = intro === "trace" ? "record" : "shore", onSplash, onWeather, nameShape, deck: deckApi = null, shout: shoutEl = null } = {}) {
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
@@ -442,7 +443,14 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
   scene.add(floor);
 
   // ---- The surfer, off duty: dancing at the back of the contact floor -------
-  const dancer = createDancer({ calm });
+  // (He works the deck himself, through the page's controls, when nobody
+  // puts anything on.)
+  const dancer = createDancer({ calm, onDeck: (action, index) => {
+    const api = deckApi?.current;
+    if (action === "load") api?.load(index);
+    else if (action === "drop") api?.drop(index);
+    else if (action === "volume") api?.setVolume(index);
+  } });
   dancer.group.traverse((o) => { o.renderOrder = -2; });
   scene.add(dancer.group);
   let dancerKick = false;
@@ -1816,7 +1824,11 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
   const hiddenMaterial = new THREE.MeshBasicMaterial({ visible: false });
   const makeSpeaker = () => {
     const group = new THREE.Group();
-    const add = (geometry, material, parent = group) => part(geometry, material, parent);
+    // (All of it in a body that can tip over about a bottom edge, when the
+    // dancer knocks it.)
+    const body = new THREE.Group();
+    group.add(body);
+    const add = (geometry, material, parent = body) => part(geometry, material, parent);
     const ringMaterial = new THREE.MeshBasicMaterial({ color: color(BLUE) });
 
     // The stand.
@@ -1846,7 +1858,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     const tweeter = new THREE.Group();
     tweeter.position.set(0, boxY + TWEETER_Y, front);
     tweeter.scale.setScalar(TWEETER_R);
-    group.add(tweeter);
+    body.add(tweeter);
     add(waveguideGeometry, lacquer, tweeter);
     const tweeterTrim = add(ringGeometry, chrome, tweeter);
     tweeterTrim.scale.set(1.64, 1.64, 1.2);
@@ -1869,7 +1881,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     const frame = new THREE.Group();
     frame.position.set(0, wooferY, front);
     frame.scale.setScalar(WOOFER_R);
-    group.add(frame);
+    body.add(frame);
     add(trimGeometry, chrome, frame);
     for (let i = 0; i < 8; i++) {
       const angle = (i + .5) / 8 * Math.PI * 2;
@@ -1879,7 +1891,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     }
     const woofer = new THREE.Group();
     woofer.position.set(0, wooferY, front);
-    group.add(woofer);
+    body.add(woofer);
     const driver = new THREE.Group();
     driver.scale.setScalar(WOOFER_R);
     woofer.add(driver);
@@ -1904,7 +1916,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     portLight.position.set(0, portY - .024, front - .03);
 
     shelfRig.add(group);
-    return { group, woofer, ringMaterial };
+    return { group, body, woofer, ringMaterial };
   };
   const speakers = [makeSpeaker(), makeSpeaker()];
 
@@ -2080,7 +2092,16 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     });
   };
 
+  // The cabinet and speakers on the floor, in the dancer's units, for him to
+  // walk round, bump into and knock over (Dancer.js). Null when they aren't
+  // there (or still dropping in).
+  let kitInfo = null;
+  const kitPoint = new THREE.Vector3();
+  const camPoint = new THREE.Vector3();
+  const camRim = new THREE.Vector3();
+  const toDancer = (object, x, y, z) => dancer.group.worldToLocal(object.localToWorld(kitPoint.set(x, y, z)));
   const placeRecords = (W, H, D, px, py, dt, pulse, dance) => {
+    kitInfo = null;
     const on = !!recordEls && !!deckEls && p.deckA > .002;
     shelfRig.visible = on;
     if (!on) { deckHold = false; return; }
@@ -2115,8 +2136,9 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
     const legH = w * .055;
     const floorY = floor0 + b + legH;
     const y = (screen) => top - screen;
-    cabinet.position.set((left + right) / 2 - W / 2, H / 2 - top - drop, -D);
-    cabinet.rotation.set(-.06 - py * .03, -px * .04, 0);
+    const rock = dancer.group.visible ? dancer.cabBump() : 0;
+    cabinet.position.set((left + right) / 2 - W / 2 + rock * Math.sin(time * 46) * w * .008, H / 2 - top - drop, -D);
+    cabinet.rotation.set(-.06 - py * .03, -px * .04, rock * Math.sin(time * 46 + 1) * .012);
     const inner = cw - 2 * b;
     const body = floor0 - top - b;
     cab.top.scale.set(cw, b, depth);
@@ -2259,11 +2281,71 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       const edge = cabEdge(side);
       cx += side ? edge + gap - inner : edge - gap - inner;
       place();
+      // Knocked over (or being stood back up): tipped about the bottom edge
+      // on the side it leans to.
+      const tilt = dancer.group.visible ? dancer.speakerTilt(side) : 0;
+      const pivot = tilt ? Math.sign(tilt) * .52 : 0;
+      speaker.body.rotation.z = -tilt;
+      speaker.body.position.set(pivot - pivot * Math.cos(tilt), pivot * Math.sin(tilt), 0);
       const thump = bass * .05 + pulse * dance * .025;
       speaker.woofer.position.z = SPK_DEPTH / 2 + thump;
       speaker.woofer.scale.setScalar(1 + thump * .6);
       speaker.ringMaterial.color.copy(tone).multiplyScalar((.55 + bass * 1.1 + pulse * .5) * a);
     });
+
+    if (p.deckA > .985 && dancer.group.visible) {
+      cabinet.updateWorldMatrix(true, false);
+      dancer.group.updateWorldMatrix(true, false);
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, ground = 0;
+      [-1, 1].forEach((sx) => [0, -depth].forEach((cz) => {
+        const v = toDancer(cabinet, sx * cw / 2, y(floorY), cz);
+        x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x);
+        z0 = Math.min(z0, v.z); z1 = Math.max(z1, v.z);
+        ground = v.y;
+      }));
+      const cab = { x0, x1, z0, z1, h: toDancer(cabinet, 0, 0, 0).y - ground };
+      kitInfo = {
+        floor: ground,
+        cab,
+        speakers: speakers.map((speaker, side) => {
+          if (!speaker.group.visible) return null;
+          speaker.group.updateWorldMatrix(false, false);
+          const foot = toDancer(speaker.group, 0, 0, 0).clone();
+          const edge = toDancer(speaker.group, .52, 0, 0);
+          const pw = Math.hypot(edge.x - foot.x, edge.z - foot.z);
+          const h = toDancer(speaker.group, 0, SPK_TALL, 0).y - foot.y;
+          let hw = 0, hd = 0;
+          [-.5, .5].forEach((cx) => [-.45, .45].forEach((cz) => {
+            const v = toDancer(speaker.group, cx, 0, cz);
+            hw = Math.max(hw, Math.abs(v.x - foot.x));
+            hd = Math.max(hd, Math.abs(v.z - foot.z));
+          }));
+          // Tipped in towards the cabinet, it comes to rest against it.
+          const gap = side ? foot.x - pw - cab.x1 : cab.x0 - foot.x - pw;
+          const restIn = THREE.MathUtils.clamp(Math.atan2(Math.max(gap, .02), cab.h), .12, 1.2);
+          return { x: foot.x, z: foot.z, hw, hd, pw, h, inward: side ? -1 : 1, restIn };
+        })
+      };
+      // Where to reach for the records and the tonearm from in front of the
+      // cabinet: each sleeve's middle, and the arm's head seen from the
+      // camera, brought forward to where he stands (z: front, heights
+      // above the kit's floor).
+      const front = cab.z1 + .16;
+      dancer.group.worldToLocal(camera.getWorldPosition(camPoint));
+      const forward = (v) => {
+        const k = (front - camPoint.z) / (v.z - camPoint.z);
+        return { x: camPoint.x + (v.x - camPoint.x) * k, y: camPoint.y + (v.y - camPoint.y) * k - ground };
+      };
+      kitInfo.front = front;
+      kitInfo.sleeves = recordTiles.slice(0, items.length).map((tile) => {
+        const v = dancer.group.worldToLocal(tile.group.getWorldPosition(kitPoint));
+        return { x: v.x, y: v.y - ground, z: v.z };
+      });
+      tonearm.updateWorldMatrix(true, false);
+      kitInfo.arm = forward(toDancer(tonearm, armEnd.x, armEnd.y, ARM_Z).clone());
+      knob.updateWorldMatrix(true, false);
+      kitInfo.knob = forward(toDancer(knob, 0, 0, 0).clone());
+    }
 
     // The records themselves.
     let holding = false;
@@ -2283,7 +2365,7 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       const size = box.height;
       const cx = box.left + box.width / 2;
       const cy = box.top + box.height / 2;
-      const hovered = button.matches(":hover, :focus-visible");
+      const hovered = button.matches(":hover, :focus-visible") || dancer.pulling() === index;
       const selected = button.classList.contains("selected");
       tile.hover += ((hovered ? 1 : 0) - tile.hover) * Math.min(1, dt * 7);
       tile.sel += ((selected ? 1 : 0) - tile.sel) * Math.min(1, dt * 4);
@@ -2341,6 +2423,22 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
       tile.glowMaterial.uniforms.uLine.value = (tile.sel * (.8 + pulse * .8) + tile.hover * .5) * alpha;
     });
     deckHold = holding;
+    // The record on its way to the deck, for the dancer to carry: where it
+    // is, seen from the camera, brought forward to where he stands.
+    if (kitInfo) {
+      const flying = recordTiles.find((tile) => tile.move && tile.toDeck && tile.flyer.visible);
+      if (flying) {
+        flying.flyer.updateWorldMatrix(true, false);
+        const v = dancer.group.worldToLocal(flying.flyer.getWorldPosition(kitPoint));
+        const k = (kitInfo.front - camPoint.z) / (v.z - camPoint.z);
+        // (And how big it looks there: its rim, the same way.)
+        const rim = dancer.group.worldToLocal(flying.flyer.localToWorld(camRim.set(.46, 0, 0)));
+        const kr = (kitInfo.front - camPoint.z) / (rim.z - camPoint.z);
+        const fx = camPoint.x + (v.x - camPoint.x) * k, fy = camPoint.y + (v.y - camPoint.y) * k;
+        const r = Math.hypot(camPoint.x + (rim.x - camPoint.x) * kr - fx, camPoint.y + (rim.y - camPoint.y) * kr - fy);
+        kitInfo.flyer = { x: fx, y: fy - kitInfo.floor, r, t: flying.move.t };
+      } else kitInfo.flyer = null;
+    }
 
     [gunmetal, gunmetalV, chrome, cabinetInner, faceplateMaterial, knobMaterial, lacquer, rubber, silkMaterial, holeMaterial, coneMaterial, capMaterial, sleeveEdgeMaterial, sleeveBackMaterial].forEach((material) => { material.opacity = a; });
     smokedGlass.opacity = .62 * a;
@@ -3241,6 +3339,42 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
   };
   let frameNo = 0;
 
+  // The deck as the dancer needs it: what's loaded, whether a record's mid
+  // flight, and whether he may start the music himself (sound on, and the
+  // visitor has interacted with the page, so the browser will let it play).
+  const deckState = () => {
+    const api = deckApi?.current;
+    if (!api) return null;
+    const active = typeof navigator !== "undefined" && navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
+    const sound = soundOn();
+    return { count: api.count, loaded: api.loaded(), busy: api.busy(), volume: api.volume(), soundOn: sound, canPlay: sound && active };
+  };
+  // His speech bubble, over his head.
+  const headPoint = new THREE.Vector3();
+  let shoutText = "", shoutOn = false;
+  const placeShout = (alpha) => {
+    if (!shoutEl) return;
+    const line = alpha > .5 ? dancer.saying() : null;
+    if (line) {
+      dancer.headWorld(headPoint).project(camera);
+      const { W, H } = view;
+      // (On the right half of the screen it opens to the left, so it stays on it.)
+      const sx = THREE.MathUtils.clamp((headPoint.x + 1) / 2 * W, 24, W - 24);
+      shoutEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${((1 - headPoint.y) / 2 * H).toFixed(1)}px, 0)`;
+      shoutEl.classList.toggle("is-left", sx > W * .55);
+      if (line.text !== shoutText) {
+        shoutText = line.text;
+        shoutEl.firstElementChild.textContent = line.text;
+        shoutEl.classList.remove("is-loud");
+        if (line.loud) { void shoutEl.offsetWidth; shoutEl.classList.add("is-loud"); }
+      }
+    }
+    if (!!line !== shoutOn) {
+      shoutOn = !!line;
+      shoutEl.classList.toggle("is-on", shoutOn);
+    }
+  };
+
   const frame = () => {
     raf = requestAnimationFrame(frame);
     if (!running || document.hidden) return;
@@ -3276,9 +3410,13 @@ export function createStageGL(canvas, { intro = "maze", scenery = intro === "tra
         // Party gear, the shades in the room's colour (the song's, when one plays).
         outfit: djOn ? "partyDJ" : "party",
         accent: shared.uBlue.value,
-        floor: { k: W / (2 * D), camY: p.floorH * H / size, near: D * .75 / size, far: D * 4.8 / size, lift: view.narrow ? .5 : 0 }
+        floor: { k: W / (2 * D), camY: p.floorH * H / size, near: D * .75 / size, far: D * 4.8 / size, lift: view.narrow ? .5 : 0 },
+        kit: kitInfo,
+        playing: music.playing,
+        deck: deckState()
       });
     }
+    placeShout(dancerA);
     if (peeker) {
       // (In the intro, not until the photo's been revealed.)
       const on = !!PEEK_DRESS[peekChapter] && (peekChapter !== "intro" || p.jFull > .99);

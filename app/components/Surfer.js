@@ -7,12 +7,21 @@ import * as THREE from "three";
 // expressions (setFace), blinking, and glancing the way he looks; from behind
 // it's hidden. He can dress for the scene (setOutfit: shades, a beanie, a
 // top hat and bow tie, 3D glasses, DJ headphones, a bucket hat and camera, a
-// gold chain). He's posed in 3D by points (pelvis, chest, head, hands, feet); knees
-// and elbows are solved from those, and the lines run between the joints. Units: he's about 1 tall, feet at y = 0 when standing.
+// silver chain). He's posed in 3D by points (pelvis, chest, head, hands, feet); knees
+// and elbows are solved from those. He's drawn the way you'd draw a stick
+// figure: one stroke up the spine into the neck, and each arm and leg one
+// unbroken stroke, the arms growing out of the top of the spine and the legs
+// out of its foot, bending round smoothly at the elbows and knees. Units:
+// he's about 1 tall, feet at y = 0 when standing.
 // Facing: travelling along +x with his chest to +z (towards the camera);
 // poses are mirrored in x for the other way.
 
-const THIGH = .25, SHIN = .25, UPPER = .17, FORE = .16;
+const THIGH = .25, SHIN = .25, UPPER = .19, FORE = .18;
+const SHOULDER = .035;  // the arms start just either side of the spine…
+const HIP = .03;        // …and the legs
+const ROUND = .045;     // how round elbows and knees bend
+const RING_SIDES = 8;
+const BEND_STEPS = 6;
 
 export function createSurferRig() {
   // Bright flat colour, so the bloom turns the lines into neon.
@@ -20,11 +29,18 @@ export function createSurferRig() {
   const bodyMaterial = material("#ff8a2a", 1);
   const capMaterial = material("#5ff6ff", 1);
   const boardMaterial = material("#ff4f9a", 1);
+  // The board's deck, filled in (a deeper pink), and its decals.
+  const deckMaterial = material("#ff4f9a", .5);
+  deckMaterial.side = THREE.DoubleSide;
+  const stripeMaterial = material("#5ff6ff", 1);
+  const stringerMaterial = material("#fff0dc", .9);
+  const boardMaterials = [boardMaterial, deckMaterial, stripeMaterial, stringerMaterial];
   const faceMaterial = material("#fff0dc", .95);
   // His head, filled in (a touch deeper than his lines, so the face's light
   // lines stand out on it).
   const headMaterial = material("#ff8a2a", .78);
-  const materials = [bodyMaterial, capMaterial, boardMaterial, faceMaterial, headMaterial];
+  const capFillMaterial = material("#5ff6ff", .62);
+  const materials = [bodyMaterial, capMaterial, faceMaterial, headMaterial, capFillMaterial, ...boardMaterials];
 
   const LINE = .014;   // the line's thickness (radius)
   const rodGeometry = new THREE.CylinderGeometry(1, 1, 1, 8);
@@ -39,16 +55,37 @@ export function createSurferRig() {
 
   // ---- The body -----------------------------------------------------------------
   const body = new THREE.Group();
-  const rod = () => { const m = new THREE.Mesh(rodGeometry, bodyMaterial); m.userData.r = LINE; body.add(m); return m; };
   // (Round joins where the lines meet, like a drawn line's caps.)
   const dot = (r = LINE) => { const m = new THREE.Mesh(ballGeometry, bodyMaterial); m.scale.setScalar(r); body.add(m); return m; };
+  // A stroke: a tube along a line of points, rounded at the corners, rebuilt
+  // as he moves. (Round ends are dots.)
+  const stroke = (corners, mat = bodyMaterial, r = LINE, parent = body) => {
+    const samples = 2 + corners * (BEND_STEPS + 1);
+    const ring = RING_SIDES + 1;
+    const position = new Float32Array(samples * ring * 3);
+    const index = [];
+    for (let i = 0; i < samples - 1; i++) {
+      for (let j = 0; j < RING_SIDES; j++) {
+        const a = i * ring + j, b = a + ring;
+        index.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setIndex(index);
+    geometries.push(geometry);
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.frustumCulled = false;
+    mesh.userData.path = Array.from({ length: samples }, () => new THREE.Vector3());
+    mesh.userData.r = r;
+    parent.add(mesh);
+    return mesh;
+  };
   const parts = {
-    spine: rod(), neck: rod(), shoulders: rod(), hips: rod(),
-    upperL: rod(), upperR: rod(), foreL: rod(), foreR: rod(),
-    thighL: rod(), thighR: rod(), shinL: rod(), shinR: rod(),
-    pelvis: dot(), chest: dot(),
-    elbowL: dot(), elbowR: dot(), handL: dot(LINE * 1.9), handR: dot(LINE * 1.9),
-    kneeL: dot(), kneeR: dot(), footL: dot(LINE * 1.6), footR: dot(LINE * 1.6)
+    spine: stroke(1), armL: stroke(2), armR: stroke(2), legL: stroke(2), legR: stroke(2),
+    pelvis: dot(), neckTop: dot(),
+    handL: dot(LINE * 1.15), handR: dot(LINE * 1.15),
+    footL: dot(LINE * 1.15), footR: dot(LINE * 1.15)
   };
   // The head: a ring, and the cap drawn round the top of it with a peak out
   // the front. Both lie flat to the camera.
@@ -60,20 +97,27 @@ export function createSurferRig() {
   geometries.push(headFill.geometry);
   head.add(headFill);
   const cap = new THREE.Group();
+  // (The whole cap sits in front of the head's ring, which is a tube LINE
+  // thick: so the ring doesn't show through it.)
+  const CAP_Z = LINE + .004;
   const crown = new THREE.Mesh(arcGeometry, capMaterial);
   // (Its band sits above his eyes.)
-  crown.position.y = .045;
+  crown.position.set(0, .045, CAP_Z);
   const peak = new THREE.Mesh(rodGeometry, capMaterial);
   peak.userData.r = LINE * .9;
   const capBand = new THREE.Mesh(rodGeometry, capMaterial);
   capBand.userData.r = LINE * .9;
-  cap.add(crown, peak, capBand);
+  // Filled in, a shade darker than its outline, over the top of his head.
+  const capFill = new THREE.Mesh(new THREE.CircleGeometry(.104, 32, 0, Math.PI), capFillMaterial);
+  capFill.position.set(0, .045, CAP_Z + .003);
+  geometries.push(capFill.geometry);
+  cap.add(capFill, crown, peak, capBand);
   head.add(cap);
   body.add(head);
 
   // The peak: from the front of the cap, straight out.
-  const peakA = new THREE.Vector3(.06, .065, 0), peakB = new THREE.Vector3(.17, .057, 0);
-  const bandA = new THREE.Vector3(-.104, .045, 0), bandB = new THREE.Vector3(.104, .045, 0);
+  const peakA = new THREE.Vector3(.06, .065, CAP_Z), peakB = new THREE.Vector3(.17, .057, CAP_Z);
+  const bandA = new THREE.Vector3(-.104, .045, CAP_Z), bandB = new THREE.Vector3(.104, .045, CAP_Z);
   body.traverse((o) => { o.frustumCulled = false; });
 
   // ---- The board ---------------------------------------------------------------
@@ -86,20 +130,66 @@ export function createSurferRig() {
     const w = .13 * Math.sin(a) * (x > 0 ? Math.pow(1 - x * .55, .9) : 1 - .25 * x * x);
     outline.push(new THREE.Vector3(x * (x > 0 ? .5 : .46), .02, w));
   }
-  const boardGeometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outline, true), 80, LINE * .9, 6, true);
+  const boardCurve = new THREE.CatmullRomCurve3(outline, true);
+  const boardGeometry = new THREE.TubeGeometry(boardCurve, 80, LINE * .9, 6, true);
   geometries.push(boardGeometry);
   board.add(new THREE.Mesh(boardGeometry, boardMaterial));
-  // The fin, a little line under the tail.
-  const finGeometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-.43, .02, 0), new THREE.Vector3(-.4, -.05, 0), new THREE.Vector3(-.33, .02, 0)]), 12, LINE * .8, 5, false);
+  // The deck: a thin slab inside the outline, so it reads as a board even
+  // seen nearly edge on. (Drawn in x, z: the shape's y is the board's z.)
+  const DECK = .012, TOP = .02 + DECK / 2;
+  const deckShape = new THREE.Shape(boardCurve.getPoints(80).map((p) => new THREE.Vector2(p.x, p.z)));
+  const deckGeometry = new THREE.ExtrudeGeometry(deckShape, { depth: DECK, bevelEnabled: false, curveSegments: 1 });
+  geometries.push(deckGeometry);
+  const deck = new THREE.Mesh(deckGeometry, deckMaterial);
+  deck.rotation.x = Math.PI / 2;   // (shape y → board z; the slab runs down from TOP)
+  deck.position.y = TOP;
+  board.add(deck);
+  // How wide the board is at x (half its width), for the decals.
+  const halfWidth = (x) => {
+    const X = x > 0 ? x / .5 : x / .46;
+    return .13 * Math.sqrt(Math.max(0, 1 - X * X)) * (X > 0 ? Math.pow(1 - X * .55, .9) : 1 - .25 * X * X);
+  };
+  const deckUp = new THREE.Vector3(0, 1, 0), deckDir = new THREE.Vector3();
+  const deckLine = (mat, ax, az, bx, bz, r) => {
+    const m = new THREE.Mesh(rodGeometry, mat);
+    const a = new THREE.Vector3(ax, TOP, az), b = new THREE.Vector3(bx, TOP, bz);
+    deckDir.subVectors(b, a);
+    const length = deckDir.length();
+    m.position.addVectors(a, b).multiplyScalar(.5);
+    m.quaternion.setFromUnitVectors(deckUp, deckDir.multiplyScalar(1 / length));
+    m.scale.set(r, length, r);
+    board.add(m);
+    return m;
+  };
+  // A stringer down the middle, nose to tail…
+  deckLine(stringerMaterial, -.43, 0, .47, 0, LINE * .3);
+  // …two racing stripes across the nose…
+  [.2, .27].forEach((x) => { const w = halfWidth(x) * .86; deckLine(stripeMaterial, x, -w, x, w, LINE * .62); });
+  // …and a little record for a logo, near the tail.
+  const logo = new THREE.Mesh(new THREE.TorusGeometry(.034, LINE * .4, 6, 28), stripeMaterial);
+  geometries.push(logo.geometry);
+  logo.rotation.x = Math.PI / 2;
+  logo.position.set(-.24, TOP, 0);
+  board.add(logo);
+  const label = new THREE.Mesh(new THREE.CircleGeometry(.012, 18), stripeMaterial);
+  geometries.push(label.geometry);
+  label.rotation.x = -Math.PI / 2;
+  label.position.set(-.24, TOP + .001, 0);
+  board.add(label);
+  // The fin, a little line under the tail, filled in.
+  const finCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(-.43, .02, 0), new THREE.Vector3(-.4, -.05, 0), new THREE.Vector3(-.33, .02, 0)]);
+  const finGeometry = new THREE.TubeGeometry(finCurve, 12, LINE * .8, 5, false);
   geometries.push(finGeometry);
   board.add(new THREE.Mesh(finGeometry, boardMaterial));
+  const finFill = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(finCurve.getPoints(12).map((p) => new THREE.Vector2(p.x, p.y)))), deckMaterial);
+  geometries.push(finFill.geometry);
+  board.add(finFill);
   board.traverse((o) => { o.frustumCulled = false; });
 
   // ---- Posing ------------------------------------------------------------------
   const Y = new THREE.Vector3(0, 1, 0);
   const Z_AXIS = new THREE.Vector3(0, 0, 1);
   const tmp = new THREE.Vector3();
-  const tmp2 = new THREE.Vector3();
   const along = new THREE.Vector3();
   const side = new THREE.Vector3();
   const up = new THREE.Vector3();
@@ -116,6 +206,62 @@ export function createSurferRig() {
     const r = mesh.userData.r;
     mesh.scale.set(r, length, r);
   };
+  // Lay a stroke along points, rounding each corner off with a curve.
+  const inDir = new THREE.Vector3(), outDir = new THREE.Vector3();
+  const cornerA = new THREE.Vector3(), cornerB = new THREE.Vector3();
+  const frameN = new THREE.Vector3(), frameB = new THREE.Vector3(), frameT = new THREE.Vector3();
+  const lay = (mesh, points) => {
+    const path = mesh.userData.path;
+    let n = 0;
+    path[n++].copy(points[0]);
+    for (let i = 1; i < points.length - 1; i++) {
+      const p = points[i];
+      inDir.subVectors(p, points[i - 1]);
+      outDir.subVectors(points[i + 1], p);
+      const lin = inDir.length() || 1e-6, lout = outDir.length() || 1e-6;
+      const r = Math.min(ROUND, lin * .45, lout * .45);
+      cornerA.copy(p).addScaledVector(inDir, -r / lin);
+      cornerB.copy(p).addScaledVector(outDir, r / lout);
+      for (let k = 0; k <= BEND_STEPS; k++) {
+        const u = k / BEND_STEPS, a = (1 - u) * (1 - u), b = 2 * u * (1 - u), c = u * u;
+        path[n++].set(
+          cornerA.x * a + p.x * b + cornerB.x * c,
+          cornerA.y * a + p.y * b + cornerB.y * c,
+          cornerA.z * a + p.z * b + cornerB.z * c
+        );
+      }
+    }
+    path[n++].copy(points[points.length - 1]);
+    // A ring round each point, turned along the way (parallel transport, so
+    // the tube doesn't twist).
+    const position = mesh.geometry.attributes.position.array;
+    const ring = RING_SIDES + 1;
+    const radius = mesh.userData.r;
+    for (let i = 0; i < n; i++) {
+      const a = path[Math.max(0, i - 1)], b = path[Math.min(n - 1, i + 1)];
+      frameT.subVectors(b, a);
+      if (frameT.lengthSq() < 1e-12) frameT.set(0, 1, 0);
+      frameT.normalize();
+      if (i === 0) {
+        frameN.set(0, 0, 1);
+        if (Math.abs(frameT.z) > .9) frameN.set(1, 0, 0);
+      }
+      frameN.addScaledVector(frameT, -frameN.dot(frameT));
+      if (frameN.lengthSq() < 1e-12) frameN.set(1, 0, 0).addScaledVector(frameT, -frameT.x);
+      frameN.normalize();
+      frameB.crossVectors(frameT, frameN);
+      for (let j = 0; j < ring; j++) {
+        const ang = (j / RING_SIDES) * Math.PI * 2;
+        const cx = Math.cos(ang) * radius, cy = Math.sin(ang) * radius;
+        const o = (i * ring + j) * 3;
+        position[o] = path[i].x + frameN.x * cx + frameB.x * cy;
+        position[o + 1] = path[i].y + frameN.y * cx + frameB.y * cy;
+        position[o + 2] = path[i].z + frameN.z * cx + frameB.z * cy;
+      }
+    }
+    mesh.geometry.attributes.position.needsUpdate = true;
+  };
+  const neckTop = new THREE.Vector3();
   // Two-bone reach from a towards target, bending towards hint.
   const solve = (a, target, l1, l2, hint, joint, end) => {
     along.subVectors(target, a);
@@ -208,13 +354,16 @@ export function createSurferRig() {
   // face; neck and chest pieces in a flat frame at his chest (y up his spine).
   const outfitMain = material("#ff4f9a", 1);
   const outfitAlt = material("#ffcf4a", 1);
+  const silver = material("#e6e8f2", 1);   // his chain
+  const recordMaterial = material("#1a1024", 1);
+  const hatFill = material("#ff4f9a", .62);   // (follows outfitMain: setOutfit)
   const outfitLight = material("#fff0dc", .95);
   const lensDark = material("#14081c", 1);
   const lensRed = material("#ff2a4a", 1);
   const lensCyan = material("#2af0ff", 1);
   lensDark.userData.o = .92;
   lensRed.userData.o = lensCyan.userData.o = .55;
-  const outfitMaterials = [outfitMain, outfitAlt, outfitLight, lensDark, lensRed, lensCyan];
+  const outfitMaterials = [outfitMain, outfitAlt, outfitLight, lensDark, lensRed, lensCyan, silver, recordMaterial, hatFill];
   materials.push(...outfitMaterials);
   const discGeometry = new THREE.CircleGeometry(1, 24);
   const squareGeometry = new THREE.PlaneGeometry(1, 1);
@@ -251,33 +400,54 @@ export function createSurferRig() {
   };
   const piece = (parent) => { const g = new THREE.Group(); g.visible = false; parent.add(g); return g; };
 
-  // Hats. (base: the lowest point, for resting on the ground.)
+  // Hats. (base: the lowest point, for resting on the ground.) Each is
+  // filled in, a shade darker than its outline, and like the cap sits in
+  // front of the head's ring so the ring doesn't show through. (The depth is
+  // on an inner group: the peeker puts a fallen hat back at 0, 0, 0.)
   cap.userData.base = .045;
+  const HAT_Z = LINE + .006;
+  const front = (hat) => { const g = new THREE.Group(); g.position.z = HAT_Z; hat.add(g); return g; };
+  const fill = (parent, points) => {
+    const outline = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(outline), hatFill);
+    geometries.push(m.geometry);
+    m.position.z = -.003;
+    parent.add(m);
+    return m;
+  };
   const beanie = piece(head);
-  shape(beanie, arcGeometry, outfitMain, 0, .045, 1, 1.1);
-  line(beanie, outfitMain, -.106, .045, .106, .045);
-  line(beanie, outfitMain, -.098, .076, .098, .076);
-  [-.07, -.035, 0, .035, .07].forEach((x) => line(beanie, outfitMain, x, .049, x, .072, FL));
-  blob(beanie, outfitLight, .024, 0, .175);
+  const beanieIn = front(beanie);
+  const dome = new THREE.Mesh(new THREE.CircleGeometry(.104, 32, 0, Math.PI), hatFill);
+  geometries.push(dome.geometry);
+  dome.position.set(0, .045, -.003);
+  dome.scale.set(1, 1.1, 1);
+  beanieIn.add(dome);
+  shape(beanieIn, arcGeometry, outfitMain, 0, .045, 1, 1.1);
+  line(beanieIn, outfitMain, -.106, .045, .106, .045);
+  line(beanieIn, outfitMain, -.098, .076, .098, .076);
+  [-.07, -.035, 0, .035, .07].forEach((x) => line(beanieIn, outfitMain, x, .049, x, .072, FL));
+  blob(beanieIn, outfitLight, .024, 0, .175);
   for (let i = 0; i < 7; i++) {
     const a = i / 7 * Math.PI * 2;
-    line(beanie, outfitLight, 0, .175, Math.cos(a) * .036, .175 + Math.sin(a) * .036, FL);
+    line(beanieIn, outfitLight, 0, .175, Math.cos(a) * .036, .175 + Math.sin(a) * .036, FL);
   }
   beanie.userData.base = .045;
   const tophat = piece(head);
-  const tilted = new THREE.Group();
+  const tilted = front(tophat);
   tilted.rotation.z = -.14;
   tilted.position.x = .012;
-  tophat.add(tilted);
+  fill(tilted, [[-.072, .066], [-.067, .25], [.067, .25], [.072, .066]]);
   line(tilted, outfitMain, -.138, .066, .138, .066);
   poly(tilted, outfitMain, [[-.072, .066], [-.067, .25], [.067, .25], [.072, .066]]);
   line(tilted, outfitAlt, -.07, .098, .07, .098);
   line(tilted, outfitLight, -.042, .125, -.04, .22, FL);
   tophat.userData.base = .046;
   const bucket = piece(head);
-  poly(bucket, outfitMain, [[-.13, .04], [-.076, .076], [-.064, .162], [.064, .162], [.076, .076], [.13, .04]]);
-  line(bucket, outfitMain, -.13, .04, .13, .04);
-  line(bucket, outfitAlt, -.074, .09, .074, .09);
+  const bucketIn = front(bucket);
+  fill(bucketIn, [[-.13, .04], [-.076, .076], [-.064, .162], [.064, .162], [.076, .076], [.13, .04]]);
+  poly(bucketIn, outfitMain, [[-.13, .04], [-.076, .076], [-.064, .162], [.064, .162], [.076, .076], [.13, .04]]);
+  line(bucketIn, outfitMain, -.13, .04, .13, .04);
+  line(bucketIn, outfitAlt, -.074, .09, .074, .09);
   bucket.userData.base = .04;
   const headphones = piece(head);
   shape(headphones, bandGeometry, outfitMain, 0, -.008);
@@ -317,9 +487,19 @@ export function createSurferRig() {
   const bowtie = piece(torso);
   [-1, 1].forEach((sx) => poly(bowtie, outfitAlt, [[0, .062], [sx * .05, .087], [sx * .05, .037], [0, .062]], FL * 1.3));
   blob(bowtie, outfitAlt, .013, 0, .062);
-  const chain = piece(torso);
-  shape(chain, chainGeometry, outfitAlt, 0, .064, 1, 1.25, Math.PI);
-  blob(chain, outfitAlt, .016, 0, -.024);
+  // His chain: a loop of silver beads round his neck, in 3D, lower at the
+  // front, and a little record hanging off it (pink label, silver rim). It's
+  // on his body, not flat to us like the rest of these, so it turns with
+  // him (laid out in pose: hangChain).
+  const chain = piece(body);
+  const CHAIN_BEADS = 22;
+  const beads = Array.from({ length: CHAIN_BEADS }, () => blob(chain, silver, .0072, 0, 0));
+  const pendant = new THREE.Group();
+  chain.add(pendant);
+  recordMaterial.side = THREE.DoubleSide;
+  shape(pendant, discGeometry, recordMaterial, 0, 0, .019, .019, 0, 0);
+  shape(pendant, lensRimGeometry, silver, 0, 0, .8, .8, 0, .001);
+  shape(pendant, discGeometry, outfitMain, 0, 0, .0065, .0065, 0, .002);
   const snapshot = piece(torso);
   snapshot.position.y = -.1;
   poly(snapshot, outfitLight, [[-.048, -.03], [.048, -.03], [.048, .03], [-.048, .03], [-.048, -.03]], FL * 1.3);
@@ -329,6 +509,80 @@ export function createSurferRig() {
   line(snapshot, outfitMain, -.046, .026, -.06, .17, FL);
   line(snapshot, outfitMain, .046, .026, .06, .17, FL);
   const chestwear = { bowtie, chain, camera: snapshot };
+
+  // Clothes (setClothes): a pink jacket with sleeves to the
+  // elbow, violet trousers and cream sneakers, drawn round his lines the
+  // way the lines are drawn: strokes, just fatter.
+  const cloth = (hex, k = 1) => { const m = material(hex, k); m.side = THREE.DoubleSide; return m; };
+  const jacketMaterial = cloth("#ff4f9a");
+  const trouserMaterial = cloth("#6a3fd0", .9);
+  const sneakerMaterial = cloth("#fff0dc", .95);
+  const clothMaterials = [jacketMaterial, trouserMaterial, sneakerMaterial];
+  materials.push(...clothMaterials);
+  const clothes = new THREE.Group();
+  clothes.visible = false;
+  body.add(clothes);
+  const JACKET_R = .05, SLEEVE_R = LINE * 2.1, LEG_R = LINE * 2.1;
+  const ball = (mat, r, sy = 1, sz = 1) => { const m = new THREE.Mesh(ballGeometry, mat); m.scale.set(r, r * sy, r * sz); clothes.add(m); return m; };
+  const wear = {
+    jacket: stroke(0, jacketMaterial, JACKET_R, clothes),
+    jacketTop: ball(jacketMaterial, JACKET_R), jacketBottom: ball(jacketMaterial, JACKET_R),
+    sleeveL: stroke(2, jacketMaterial, SLEEVE_R, clothes), sleeveR: stroke(2, jacketMaterial, SLEEVE_R, clothes),
+    cuffL: ball(jacketMaterial, SLEEVE_R * 1.1), cuffR: ball(jacketMaterial, SLEEVE_R * 1.1),
+    seat: ball(trouserMaterial, .036),
+    legL: stroke(2, trouserMaterial, LEG_R, clothes), legR: stroke(2, trouserMaterial, LEG_R, clothes),
+    shoeL: ball(sneakerMaterial, .032, .75, 1.55), shoeR: ball(sneakerMaterial, .032, .75, 1.55)
+  };
+  const forward = new THREE.Vector3();
+  const cw = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const dress = (p) => {
+    forward.crossVectors(side, up).normalize();
+    // The jacket: a fat stroke up his middle, round at both ends.
+    cw[0].copy(p.pelvis).addScaledVector(up, .035);
+    cw[1].copy(p.chest).addScaledVector(up, -.01);
+    lay(wear.jacket, [cw[0], cw[1]]);
+    wear.jacketBottom.position.copy(cw[0]);
+    wear.jacketTop.position.copy(cw[1]);
+    // Sleeves, from the shoulders to just past the elbows.
+    [["L", wear.sleeveL, wear.cuffL], ["R", wear.sleeveR, wear.cuffR]].forEach(([k, sleeve, cuff]) => {
+      const sh = k === "L" ? J.shL : J.shR, el = k === "L" ? J.elL : J.elR;
+      cw[2].lerpVectors(el, handEnd[k], .18);
+      lay(sleeve, [p.chest, sh, el, cw[2]]);
+      cuff.position.copy(cw[2]);
+    });
+    // Trousers, down to just above the shoes, and the shoes.
+    wear.seat.position.copy(p.pelvis);
+    [["L", wear.legL, wear.shoeL], ["R", wear.legR, wear.shoeR]].forEach(([k, leg, shoe]) => {
+      const hip = k === "L" ? J.hipL : J.hipR, kn = k === "L" ? J.knL : J.knR;
+      cw[2].lerpVectors(kn, footEnd[k], .86);
+      lay(leg, [p.pelvis, hip, kn, cw[2]]);
+      shoe.position.copy(footEnd[k]).addScaledVector(forward, .014);
+      shoe.position.y += .008;
+      shoe.quaternion.setFromUnitVectors(Z_AXIS, forward);
+    });
+  };
+  const setClothes = (on) => { clothes.visible = !!on; };
+  // Lay the chain round his neck along his own side, up and forward.
+  const chainFwd = new THREE.Vector3();
+  const chainBasis = new THREE.Matrix4();
+  const hangChain = (p) => {
+    chainFwd.crossVectors(side, up).normalize();
+    const round = clothes.visible ? .046 : .03;   // (out over the jacket)
+    for (let i = 0; i < CHAIN_BEADS; i++) {
+      const a = (i / CHAIN_BEADS) * Math.PI * 2;
+      const front = Math.max(0, Math.sin(a));
+      const r = round + .016 * front;
+      beads[i].position.copy(p.chest)
+        .addScaledVector(side, Math.cos(a) * r)
+        .addScaledVector(chainFwd, Math.sin(a) * r)
+        .addScaledVector(up, .028 - .062 * Math.pow(front, 1.3));
+    }
+    pendant.position.copy(p.chest)
+      .addScaledVector(chainFwd, round + .02)
+      .addScaledVector(up, -.056);
+    chainBasis.makeBasis(side, up, chainFwd);
+    pendant.quaternion.setFromRotationMatrix(chainBasis);
+  };
 
   const OUTFITS = {
     plain: {},
@@ -355,7 +609,10 @@ export function createSurferRig() {
     cool: ["shut", "shut", "smirk"],
     focus: ["dot", "dot", "flat"],
     wink: ["dot", "shut", "smirk"],
-    sad: ["dot", "dot", "frown"]
+    sad: ["dot", "dot", "frown"],
+    shout: ["squeeze", "squeeze", "o"],
+    bored: ["shut", "shut", "flat"],
+    yawn: ["shut", "shut", "o"]
   };
   let expression = "smile";
   let blink = 0;
@@ -389,6 +646,7 @@ export function createSurferRig() {
       showFace();
     }
     if (accent) outfitMain.color.copy(accent);
+    hatFill.color.copy(outfitMain.color).multiplyScalar(.62);
     // (Dark lenses and ear cups, tinted with it, so they read as glass and
     // padding against a dark room rather than holes.)
     lensDark.color.copy(outfitMain.color).multiplyScalar(.22);
@@ -426,10 +684,10 @@ export function createSurferRig() {
     side.addScaledVector(up, -side.dot(up));
     if (side.lengthSq() < 1e-6) side.set(0, 0, 1);
     side.normalize();
-    J.shL.copy(p.chest).addScaledVector(side, -.12).addScaledVector(up, -.02);
-    J.shR.copy(p.chest).addScaledVector(side, .12).addScaledVector(up, -.02);
-    J.hipL.copy(p.pelvis).addScaledVector(side, -.07);
-    J.hipR.copy(p.pelvis).addScaledVector(side, .07);
+    J.shL.copy(p.chest).addScaledVector(side, -SHOULDER).addScaledVector(up, -.015);
+    J.shR.copy(p.chest).addScaledVector(side, SHOULDER).addScaledVector(up, -.015);
+    J.hipL.copy(p.pelvis).addScaledVector(side, -HIP);
+    J.hipR.copy(p.pelvis).addScaledVector(side, HIP);
     J.headC.copy(p.chest).addScaledVector(up, .15);
     // (A pose may bend each limb its own way: elbowHintL/R, kneeHintL/R.)
     solve(J.shL, p.handL, UPPER, FORE, p.elbowHintL || p.elbowHint, J.elL, handEnd.L);
@@ -437,20 +695,17 @@ export function createSurferRig() {
     solve(J.hipL, p.footL, THIGH, SHIN, p.kneeHintL || p.kneeHint, J.knL, footEnd.L);
     solve(J.hipR, p.footR, THIGH, SHIN, p.kneeHintR || p.kneeHint, J.knR, footEnd.R);
 
-    place(parts.spine, p.pelvis, p.chest);
-    tmp2.copy(J.headC).addScaledVector(up, -.08);
-    place(parts.neck, p.chest, tmp2);
-    place(parts.shoulders, J.shL, J.shR);
-    place(parts.hips, J.hipL, J.hipR);
-    place(parts.upperL, J.shL, J.elL); place(parts.foreL, J.elL, handEnd.L);
-    place(parts.upperR, J.shR, J.elR); place(parts.foreR, J.elR, handEnd.R);
-    place(parts.thighL, J.hipL, J.knL); place(parts.shinL, J.knL, footEnd.L);
-    place(parts.thighR, J.hipR, J.knR); place(parts.shinR, J.knR, footEnd.R);
+    // One stroke up the spine into the neck; one for each arm (from the top
+    // of the spine) and each leg (from its foot), round at the joints.
+    neckTop.copy(J.headC).addScaledVector(up, -.08);
+    lay(parts.spine, [p.pelvis, p.chest, neckTop]);
+    lay(parts.armL, [p.chest, J.shL, J.elL, handEnd.L]);
+    lay(parts.armR, [p.chest, J.shR, J.elR, handEnd.R]);
+    lay(parts.legL, [p.pelvis, J.hipL, J.knL, footEnd.L]);
+    lay(parts.legR, [p.pelvis, J.hipR, J.knR, footEnd.R]);
     parts.pelvis.position.copy(p.pelvis);
-    parts.chest.position.copy(p.chest);
-    parts.elbowL.position.copy(J.elL); parts.elbowR.position.copy(J.elR);
+    parts.neckTop.position.copy(neckTop);
     parts.handL.position.copy(handEnd.L); parts.handR.position.copy(handEnd.R);
-    parts.kneeL.position.copy(J.knL); parts.kneeR.position.copy(J.knR);
     parts.footL.position.copy(footEnd.L); parts.footR.position.copy(footEnd.R);
     head.position.copy(J.headC);
 
@@ -475,15 +730,23 @@ export function createSurferRig() {
     torso.position.copy(p.chest);
     torso.quaternion.copy(head.quaternion);
     torso.visible = face.visible;
+    if (chain.visible) hangChain(p);
+    if (clothes.visible) {
+      dress(p);
+      // (His chain and the like, out on the front of the jacket.)
+      tmp.set(0, 0, 1).applyQuaternion(head.quaternion);
+      torso.position.addScaledVector(tmp, JACKET_R + .006);
+    }
     place(peak, peakA, peakB);
     place(capBand, bandA, bandB);
   };
 
   const setOpacity = (bodyO, boardO = bodyO) => {
-    bodyMaterial.opacity = capMaterial.opacity = bodyO;
-    boardMaterial.opacity = boardO;
+    bodyMaterial.opacity = capMaterial.opacity = capFillMaterial.opacity = bodyO;
+    boardMaterials.forEach((m) => { m.opacity = boardO; });
     faceMaterial.opacity = headMaterial.opacity = bodyO;
     outfitMaterials.forEach((m) => { m.opacity = bodyO * (m.userData.o ?? 1); });
+    clothMaterials.forEach((m) => { m.opacity = bodyO; });
   };
 
   const dispose = () => {
@@ -492,7 +755,7 @@ export function createSurferRig() {
   };
 
   // (head, cap and materials for the peeker, who loses his cap.)
-  return { body, board, head, cap, materials, hat: () => hat, pose, setFace, setOutfit, setOpacity, dispose };
+  return { body, board, head, cap, materials, hat: () => hat, pose, setFace, setOutfit, setClothes, setOpacity, dispose };
 }
 
 // ---- Poses -----------------------------------------------------------------------

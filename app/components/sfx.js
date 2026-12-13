@@ -106,6 +106,42 @@ const bus = (pan = 0, level = 1) => {
   return gain;
 };
 
+// A little cartoon voice: a buzz at a pitch path [[t, Hz], …] through two
+// formant bands gliding between vowels ([[t, F1, F2], …]), so it says
+// something like "hey!" or "oi!".
+const voice = ({ pitch, vowels, at = 0, peak = .06, out = master }) => {
+  const now = context.currentTime + at;
+  const end = Math.max(pitch[pitch.length - 1][0], vowels[vowels.length - 1][0]);
+  const osc = context.createOscillator();
+  osc.type = "sawtooth";
+  pitch.forEach(([t, hz], i) => i ? osc.frequency.linearRampToValueAtTime(hz, now + t) : osc.frequency.setValueAtTime(hz, now + t));
+  const gain = context.createGain();
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(peak, now + .025);
+  gain.gain.setValueAtTime(peak, now + end * .7);
+  gain.gain.exponentialRampToValueAtTime(.0001, now + end + .06);
+  [1, 2].forEach((k) => {
+    const band = context.createBiquadFilter();
+    band.type = "bandpass";
+    band.Q.value = k === 1 ? 5 : 9;
+    vowels.forEach((v, i) => i ? band.frequency.linearRampToValueAtTime(v[k], now + v[0]) : band.frequency.setValueAtTime(v[k], now + v[0]));
+    const level = context.createGain();
+    level.gain.value = k === 1 ? 1.6 : 1;
+    osc.connect(band).connect(level).connect(gain);
+  });
+  gain.connect(out);
+  osc.start(now);
+  osc.stop(now + end + .1);
+};
+const SHOUTS = [
+  // "hey!"
+  { pitch: [[0, 260], [.08, 330], [.26, 250]], vowels: [[0, 620, 1850], [.12, 560, 1950], [.26, 320, 2350]] },
+  // "oi!"
+  { pitch: [[0, 240], [.1, 310], [.24, 230]], vowels: [[0, 520, 900], [.1, 480, 1000], [.24, 320, 2250]] },
+  // "yo!"
+  { pitch: [[0, 300], [.07, 340], [.26, 220]], vowels: [[0, 300, 2200], [.06, 520, 1100], [.26, 460, 850]] }
+];
+
 // One small bell of a sleigh's harness: a cluster of inharmonic partials.
 const bell = (out, at, pitch, peak) => {
   [1, 1.47, 2.09, 2.56, 3.14].forEach((ratio, i) => tone({ from: pitch * ratio * (1 + (Math.random() - .5) * .01), at, attack: .002, release: .07 + Math.random() * .1 - i * .01, peak: peak / (1 + i * .5), out }));
@@ -318,6 +354,20 @@ const sounds = {
     tone({ from: 70, to: 48, attack: .04, release: .18, peak: .03, out });
   },
   // And now and then its low grunt.
+  // The dancer shouting for some music ("hey!", "oi!", "yo!"), or the
+  // huff when nobody listens.
+  shout: ({ pan = 0, level = 1, n = Math.floor(Math.random() * SHOUTS.length) } = {}) => {
+    const out = bus(pan, level);
+    const k = .92 + Math.random() * .16;
+    const { pitch, vowels } = SHOUTS[n % SHOUTS.length];
+    voice({ pitch: pitch.map(([t, hz]) => [t, hz * k]), vowels, peak: .07, out });
+    hiss({ from: 2400, q: 1.2, release: .05, peak: .02, out });
+  },
+  huff: ({ pan = 0, level = 1 } = {}) => {
+    const out = bus(pan, level);
+    voice({ pitch: [[0, 190], [.3, 140]], vowels: [[0, 560, 1000], [.3, 420, 900]], peak: .035, out });
+    hiss({ filter: "lowpass", from: 1600, to: 600, attack: .03, release: .3, peak: .04, out });
+  },
   grunt: ({ pan = 0, level = 1 } = {}) => {
     call({ type: "sawtooth", band: 420, q: 2, peak: .05, out: bus(pan, level), path: [[0, 115], [.1, 98], [.2, 92]] });
   },
@@ -398,6 +448,15 @@ const sounds = {
     const out = bus(0, level);
     hiss({ filter: "lowpass", from: 2200, to: 380, q: .5, attack: .25, release: 1.7, peak: .11, out });
     hiss({ filter: "highpass", from: 3000, attack: .4, release: 1.8, peak: .03, out });
+  },
+  // A speaker going over onto the floor (or, quietly, set back down): a heavy
+  // wooden thump and the rattle of its stand.
+  topple: ({ pan = 0, level = 1 } = {}) => {
+    const out = bus(pan, level);
+    tone({ from: 82, to: 38, attack: .004, release: .34, peak: .3, out });
+    hiss({ filter: "lowpass", from: 900, to: 160, release: .16, peak: .15, out });
+    hiss({ filter: "bandpass", from: 2600, q: 3, at: .035, release: .07, peak: .05, out });
+    tone({ type: "triangle", from: 1900, to: 1700, at: .05, release: .06, peak: .02, out });
   },
   // The mirror ball hitting the floor (power 0…1): a thud and a glassy clink.
   thud: ({ power = 1 } = {}) => {

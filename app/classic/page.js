@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { gsap } from "gsap";
-import { Flip, Observer, ScrollToPlugin, ScrollTrigger } from "gsap/all";
+import { Flip } from "gsap/Flip";
+import { Observer } from "gsap/Observer";
+import { ScrollToPlugin } from "gsap/ScrollToPlugin";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { ArrowUp, BatteryHigh, CellSignalFull, Play, SkipBack, SkipForward, StarFour, WifiHigh } from "@phosphor-icons/react";
 import html2canvas from "html2canvas";
 
@@ -2473,7 +2476,7 @@ function Contact() {
   return (
     <section className="contact dark" id="contact">
       <header className="section-head"><span>04 / Contact</span><span>Drop a record</span></header>
-      <div className="contact-copy"><p>Let’s make something worth replaying.</p><h2>Talk to me before<br />someone else hires me.</h2><div className="contact-links"><a href="mailto:nadakudithiharsha@gmail.com">nadakudithiharsha@gmail.com</a><a href="tel:+91863918062">+91 863918062</a><a href="https://www.linkedin.com/in/sriharshanmrs" target="_blank" rel="noreferrer">LinkedIn</a><a href="#top">Back to top <ArrowUp className="ph-i" aria-hidden="true" /></a></div></div>
+      <div className="contact-copy"><p>Let’s make something worth replaying.</p><h2>Talk to me before<br />someone else hires me.</h2><div className="contact-links"><a href="mailto:nadakudithiharsha@gmail.com">nadakudithiharsha@gmail.com</a><a href="tel:+918639180362">+91 86391 80362</a><a href="https://www.linkedin.com/in/sriharshanmrs" target="_blank" rel="noreferrer">LinkedIn</a><a href="#top">Back to top <ArrowUp className="ph-i" aria-hidden="true" /></a></div></div>
       <div className="turntable">
         <div className="deck">
           <audio ref={audioRef} preload="metadata" onEnded={() => setPlaying(false)} />

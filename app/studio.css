@@ -51,12 +51,23 @@ html:has(.studio) { scroll-behavior:auto; }
 .st-nav-cta span { transition:transform .3s cubic-bezier(.2,.8,.2,1); }
 .st-nav-cta:hover span { transform:translateX(4px); }
 
-.st-chapters { position:fixed; z-index:50; right:24px; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; align-items:flex-end; gap:12px; mix-blend-mode:difference; }
-.st-chapters a { display:flex; align-items:center; gap:10px; height:14px; color:#edebe6; font-size:9px; letter-spacing:.16em; text-transform:uppercase; }
-.st-chapters a span { opacity:0; transform:translateX(6px); transition:opacity .25s,transform .25s; }
-.st-chapters:hover a span,.st-chapters a:focus-visible span,.st-chapters a.is-active span { opacity:.85; transform:none; }
-.st-chapters a i { display:block; width:12px; height:1px; background:rgba(237,235,230,.5); transition:width .35s cubic-bezier(.2,.8,.2,1),background .35s; }
-.st-chapters a.is-active i { width:30px; background:#edebe6; }
+/* The chapter rail: a ball-chain from a mirror ball (drawn in three.js by
+   RopeRail.js) with a mirror bead per chapter; the links sit on the beads and
+   follow them as the chain swings. */
+.st-chapters { position:fixed; z-index:50; right:0; top:50%; transform:translateY(-50%); width:140px; height:calc(clamp(230px,46vh,420px) + 142px); pointer-events:none; }
+.st-rope-gl { position:absolute; inset:0; display:block; width:100%; height:100%; pointer-events:none; }
+.st-rope-zone { position:absolute; left:74px; width:52px; top:0; bottom:0; pointer-events:auto; }
+.st-knot { position:absolute; left:0; top:0; width:44px; height:26px; display:block; outline:none; pointer-events:auto; will-change:transform; }
+.st-knot:focus-visible:before { content:""; position:absolute; left:11px; top:2px; width:22px; height:22px; border-radius:50%; box-shadow:0 0 0 2px #fff0dc; }
+.st-knot-name { position:absolute; right:calc(100% - 6px); top:50%; padding:5px 9px 4px; border-radius:999px; background:rgba(9,9,14,.62); color:#edebe6; font-size:9px; font-weight:500; line-height:1; letter-spacing:.14em; text-transform:uppercase; white-space:nowrap; opacity:0; transform:translate(10px,-50%); transition:opacity .25s, transform .4s cubic-bezier(.2,.9,.25,1.1), background .2s, color .2s; transition-delay:calc(var(--i) * 28ms); pointer-events:none; }
+.st-chapters:hover .st-knot-name, .st-knot:focus-visible .st-knot-name { opacity:.85; transform:translate(0,-50%); }
+.st-knot.is-active .st-knot-name { color:#ff8a2a; }
+.st-chapters:hover .st-knot:hover .st-knot-name, .st-knot:focus-visible .st-knot-name { opacity:1; background:#fff0dc; color:#0b0b10; transform:translate(-4px,-50%) scale(1.08); }
+/* What he calls out at each chapter (placed at his head every frame). */
+.st-mini-say { position:absolute; left:0; top:0; width:0; height:0; pointer-events:none; }
+.st-mini-say span { position:absolute; right:0; bottom:0; padding:6px 10px 5px; border-radius:12px 12px 2px 12px; background:#fff0dc; color:#14081c; font-size:11px; font-weight:700; line-height:1; letter-spacing:.02em; white-space:nowrap; opacity:0; transform:translateX(8px) scale(.6) rotate(4deg); transform-origin:100% 100%; transition:opacity .2s, transform .25s cubic-bezier(.2,.9,.25,1.3); }
+.st-mini-say.is-on span { opacity:1; transform:none; }
+@media (prefers-reduced-motion:reduce) { .st-knot-name { transition:opacity .2s; transform:translate(0,-50%); } .st-mini-say span { transition:opacity .2s; transform:none; } }
 
 /* ---- World: sky, floor, disco ball -------------------------------------- */
 .st-bg { position:absolute; z-index:0; inset:0; background:#0a070e; }
@@ -347,6 +358,17 @@ html:has(.studio) { scroll-behavior:auto; }
 
 
 .st-glitter { position:absolute; z-index:30; inset:0; width:100%; height:100%; pointer-events:none; }
+/* What the dancer shouts: a comic bubble over his head (StageGL moves it). */
+.st-shout { position:absolute; z-index:29; left:0; top:0; width:0; height:0; pointer-events:none; will-change:transform; }
+.st-shout span { position:absolute; left:-18px; bottom:14px; padding:.62em .95em .58em; border-radius:16px; background:#f6f1e7; color:#121218; font-size:clamp(14px,1.05vw,20px); font-weight:700; line-height:1.15; letter-spacing:-.01em; white-space:nowrap; box-shadow:0 10px 30px rgba(0,0,0,.35), 0 0 0 2px rgba(18,18,24,.9); opacity:0; transform:scale(.4) rotate(-6deg); transform-origin:18px 100%; transition:opacity .18s, transform .3s cubic-bezier(.3,1.6,.5,1); }
+.st-shout span:after { content:""; position:absolute; left:14px; bottom:-11px; width:16px; height:14px; background:inherit; clip-path:polygon(0 0,100% 0,15% 100%); }
+.st-shout.is-on span { opacity:1; transform:scale(1) rotate(-3deg); }
+.st-shout.is-left span { left:auto; right:-18px; transform-origin:calc(100% - 18px) 100%; }
+.st-shout.is-left span:after { left:auto; right:14px; clip-path:polygon(0 0,100% 0,85% 100%); }
+.st-shout.is-left.is-on span { transform:scale(1) rotate(3deg); }
+.st-shout.is-loud span { animation:st-shout-shake .32s 2; }
+@keyframes st-shout-shake { 0%,100% { translate:0 0; } 25% { translate:-2px 1px; } 50% { translate:2px -1px; } 75% { translate:-1px -1px; } }
+@media (prefers-reduced-motion: reduce) { .st-shout span { transition:opacity .2s; transform:none; } .st-shout.is-on span { transform:none; } .st-shout.is-loud span { animation:none; } }
 
 /* The deck, restyled for the room (the shared turntable styles stay for /classic). */
 .st-finale .turntable { display:grid; grid-template-columns:minmax(0,1fr) minmax(200px,.78fr); align-items:end; gap:clamp(28px,2.8vw,60px); width:100%; margin:0; --tone:#ff8ac0; }
