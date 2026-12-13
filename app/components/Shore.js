@@ -5,8 +5,8 @@ import { play } from "./sfx";
 import { createSurferRig, makePose, mirror, blendPose, ridePose, styleMove, STYLE_MOVES, waveOnBoardPose, airPose, flailPose, swimPose, treadPose, paddlePose } from "./Surfer";
 
 // The hero's backdrop: a digital ocean running out to the horizon, under a
-// setting sun by day or a rising moon by night (one sets as the other rises), with
-// islands of wireframe palm trees standing in it. Built in world space in
+// setting sun by day or a rising moon by night (one sets as the other rises),
+// a few thin clouds drifting over the horizon, and islands of wireframe palm trees standing in it. Built in world space in
 // units of the screen height H (the group is scaled by H) with the sea surface
 // at y = 0; the stage puts the group at floor level below the camera.
 
@@ -537,6 +537,83 @@ export function createShore({ calm, coarse }) {
     scale.add(mesh);
   });
 
+  // ---- Clouds: a few thin streaks drifting across the sky ------------------------
+  // Kept quiet, a backdrop to the backdrop: long, wispy bands low over the
+  // horizon, lit from below by the sunset (or silvered by the moon), glowing
+  // where they pass in front of whichever is up, and drifting very slowly.
+  // One plane just in front of the sun and the moon; the shader draws the
+  // clouds in its own units (× H, y = height above the sea).
+  const CLOUD_Z = -28.5;
+  const cloudMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime, uA,
+      uSize: { value: new THREE.Vector2(40, 10) },
+      uBody: { value: new THREE.Vector3(0, -1, 6) },   // the sun's or moon's centre and radius
+      uLight: { value: 1 },
+      uNight: { value: 1 },
+      uDim: { value: new THREE.Color() },
+      uLit: { value: new THREE.Color() },
+      uGlow: { value: new THREE.Color() }
+    },
+    vertexShader: /* glsl */ `
+      uniform vec2 uSize;
+      varying vec2 vQ;
+      void main(){
+        vQ = vec2(position.x * uSize.x, (position.y + .5) * uSize.y);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime, uA, uLight, uNight;
+      uniform vec3 uBody, uDim, uLit, uGlow;
+      varying vec2 vQ;
+      ${HASH}
+      float vnoise(vec2 p){
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3. - 2. * f);
+        return mix(mix(hash2(i), hash2(i + vec2(1., 0.)), f.x), mix(hash2(i + vec2(0., 1.)), hash2(i + vec2(1., 1.)), f.x), f.y);
+      }
+      float fbm(vec2 p){
+        float v = 0., a = .5;
+        for (int i = 0; i < ${coarse ? 4 : 5}; i++) { v += a * vnoise(p); p = p * 2.03 + vec2(17.1, 9.2); a *= .5; }
+        return v;
+      }
+      void main(){
+        vec2 q = vQ;
+        // Stretched sideways into long streaks, drifting slowly to the right.
+        vec2 p = vec2(q.x * .15 - uTime * .012, q.y * .6);
+        float warp = fbm(p * vec2(.5, 1.) + vec2(uTime * .003, 3.7));
+        p += vec2(warp * 1.6, warp * .25);
+        float n = fbm(p);
+        // Only in a band over the horizon, thinning out higher up.
+        float band = smoothstep(.5, 1.5, q.y) * (1. - smoothstep(4.5, 8., q.y));
+        float cover = smoothstep(.52, .8, n) * band;
+        if (cover < .002) discard;
+        // Lit from below: brighter where the cloud thins out underneath.
+        float below = fbm(p - vec2(0., .14));
+        float lit = clamp((n - below) * 5. + .45, 0., 1.);
+        vec3 col = mix(uDim, uLit, lit * .8 + .2 * (1. - smoothstep(1., 4., q.y)));
+        // In front of the sun or the moon: backlit, glowing at the edges.
+        float d = length(q - uBody.xy) / uBody.z;
+        float halo = exp(-max(d - .85, 0.) * 2.4) * uLight;
+        col += uGlow * halo * (.35 + .65 * (1. - cover)) * mix(1., .7, uNight);
+        float a = cover * mix(.42, .3, uNight) * uA;
+        gl_FragColor = vec4(col * a, a);
+      }
+    `
+  });
+  // (Premultiplied: the colour above is already multiplied by alpha.)
+  cloudMaterial.blending = THREE.CustomBlending;
+  cloudMaterial.blendSrc = THREE.OneFactor;
+  cloudMaterial.blendDst = THREE.OneMinusSrcAlphaFactor;
+  const cloudGeometry = new THREE.PlaneGeometry(1, 1);
+  const clouds = new THREE.Mesh(cloudGeometry, cloudMaterial);
+  clouds.frustumCulled = false;
+  clouds.renderOrder = -4.95;   // over the sun and moon, under the birds and Santa
+  scale.add(clouds);
+
   // ---- Islands: dark domes with glowing contour lines --------------------------
   const islandMaterial = new THREE.ShaderMaterial({
     transparent: true,
@@ -759,7 +836,9 @@ export function createShore({ calm, coarse }) {
   const DOWN = 1.75;   // how far a body sinks to be gone, halo and all (radii)
   const SKY = {
     farC: ["#ff4f9a", "#7b5cff"], sun: ["#ff9a3d", "#b9d2ff"], island: ["#22d3c5", "#2f8fe6"],
-    trunk: ["#22d3c5", "#2fa6ee"], frond: ["#3dffb2", "#9fdcff"], tip: ["#ff4f9a", "#b08cff"]
+    trunk: ["#22d3c5", "#2fa6ee"], frond: ["#3dffb2", "#9fdcff"], tip: ["#ff4f9a", "#b08cff"],
+    // Clouds: plum with pink-orange undersides at sunset; slate with silver under the moon.
+    cloudDim: ["#3c1d5e", "#1d2452"], cloudLit: ["#ff7a9c", "#9fb2ff"]
   };
   Object.keys(SKY).forEach((key) => { SKY[key] = SKY[key].map((hex) => new THREE.Color(hex)); });
   const applySky = () => {
@@ -782,6 +861,13 @@ export function createShore({ calm, coarse }) {
     palmUniforms.uFrond.value.lerpColors(SKY.frond[0], SKY.frond[1], k);
     palmUniforms.uTip.value.lerpColors(SKY.tip[0], SKY.tip[1], k);
     pointUniforms.uNight.value = k;
+    const c = cloudMaterial.uniforms;
+    c.uNight.value = k;
+    c.uLight.value = o.uLight.value;
+    c.uBody.value.set(0, -(SUN_SINK + Math.min(sunDown, moonDown)) * bodyR, bodyR);
+    c.uDim.value.lerpColors(SKY.cloudDim[0], SKY.cloudDim[1], k);
+    c.uLit.value.lerpColors(SKY.cloudLit[0], SKY.cloudLit[1], k);
+    c.uGlow.value.copy(o.uSun.value);
   };
 
   // ---- Santa: his sleigh crosses the night sky now and then (see Sleigh.js) ----
@@ -1588,6 +1674,12 @@ export function createShore({ calm, coarse }) {
       mesh.scale.setScalar(radius);
       material.uniforms.uPix.value = pix;
     });
+    // The clouds' plane: across the whole view at its distance, from the sea up.
+    const cloudH = 10;
+    const cloudW = 2 * -CLOUD_Z * Math.tan(THREE.MathUtils.degToRad(17.5)) * (W / H) * 1.1 + 2;
+    clouds.scale.set(cloudW, cloudH, 1);
+    clouds.position.set(0, cloudH / 2, CLOUD_Z);
+    cloudMaterial.uniforms.uSize.value.set(cloudW, cloudH);
     applySky();
   };
   // sea: 0 hidden → 1 shown; floorY: sea level (world y); sky: 0 day … 1 night.
@@ -1620,6 +1712,8 @@ export function createShore({ calm, coarse }) {
     sunGeometry.dispose();
     sunMaterial.dispose();
     moonMaterial.dispose();
+    cloudGeometry.dispose();
+    cloudMaterial.dispose();
     surferRig.dispose();
     sleigh.dispose();
     birds.dispose();
