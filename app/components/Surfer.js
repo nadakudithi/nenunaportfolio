@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 // The surfer: a neon stick figure, drawn in glowing lines like a light tube:
-// a ring for a head (always turned to face us, the way you'd draw one), one
+// a filled disc for a head (always turned to face us, the way you'd draw one), one
 // line for the body and each limb, a gold cap outline, and his board traced in
 // pink. He has a face drawn inside the ring (eyes, nose, mouth), pulling
 // expressions (setFace), blinking, and glancing the way he looks; from behind
@@ -21,7 +21,10 @@ export function createSurferRig() {
   const capMaterial = material("#5ff6ff", 1);
   const boardMaterial = material("#ff4f9a", 1);
   const faceMaterial = material("#fff0dc", .95);
-  const materials = [bodyMaterial, capMaterial, boardMaterial, faceMaterial];
+  // His head, filled in (a touch deeper than his lines, so the face's light
+  // lines stand out on it).
+  const headMaterial = material("#ff8a2a", .78);
+  const materials = [bodyMaterial, capMaterial, boardMaterial, faceMaterial, headMaterial];
 
   const LINE = .014;   // the line's thickness (radius)
   const rodGeometry = new THREE.CylinderGeometry(1, 1, 1, 8);
@@ -51,6 +54,11 @@ export function createSurferRig() {
   // the front. Both lie flat to the camera.
   const head = new THREE.Group();
   head.add(new THREE.Mesh(ringGeometry, bodyMaterial));
+  // (Just behind the ring's line, and behind the face and any glasses.)
+  const headFill = new THREE.Mesh(new THREE.CircleGeometry(.085, 40), headMaterial);
+  headFill.position.z = -.002;
+  geometries.push(headFill.geometry);
+  head.add(headFill);
   const cap = new THREE.Group();
   const crown = new THREE.Mesh(arcGeometry, capMaterial);
   // (Its band sits above his eyes.)
@@ -474,7 +482,7 @@ export function createSurferRig() {
   const setOpacity = (bodyO, boardO = bodyO) => {
     bodyMaterial.opacity = capMaterial.opacity = bodyO;
     boardMaterial.opacity = boardO;
-    faceMaterial.opacity = bodyO;
+    faceMaterial.opacity = headMaterial.opacity = bodyO;
     outfitMaterials.forEach((m) => { m.opacity = bodyO * (m.userData.o ?? 1); });
   };
 
