@@ -582,18 +582,30 @@ export function createShore({ calm, coarse }) {
       }
       void main(){
         vec2 q = vQ;
-        // Stretched sideways into long streaks, drifting slowly to the right.
-        vec2 p = vec2(q.x * .15 - uTime * .012, q.y * .6);
-        float warp = fbm(p * vec2(.5, 1.) + vec2(uTime * .003, 3.7));
-        p += vec2(warp * 1.6, warp * .25);
+        // Stretched sideways into long streaks. Two layers drift to the right
+        // at different speeds (the lower, thinner one faster, as if nearer),
+        // each slowly changing shape as it goes: the warp that bends it moves
+        // on its own, so the streaks stretch, merge and come apart.
+        vec2 b = vec2(q.x * .15, q.y * .6);
+        float t = uTime;
+        float warp = fbm(b * vec2(.5, 1.) + vec2(t * .018, 3.7 + t * .014));
+        vec2 p = b + vec2(-t * .035 + warp * 1.6, warp * .25 + sin(t * .05 + q.x * .04) * .06);
         float n = fbm(p);
-        // Only in a band over the horizon, thinning out higher up.
+        float warp2 = fbm(b * vec2(.7, 1.3) + vec2(-t * .025, 8.1 - t * .02));
+        float n2 = fbm(b * vec2(1.3, 1.7) + vec2(-t * .08 + warp2 * 1.2, 5.3 + warp2 * .3));
+        // Only in a band over the horizon, thinning out higher up (the near
+        // layer keeps lower still).
         float band = smoothstep(.5, 1.5, q.y) * (1. - smoothstep(4.5, 8., q.y));
-        float cover = smoothstep(.52, .8, n) * band;
+        float band2 = smoothstep(.4, 1.1, q.y) * (1. - smoothstep(2.6, 4.6, q.y));
+        float c1 = smoothstep(.52, .8, n) * band;
+        float c2 = smoothstep(.56, .82, n2) * band2 * .75;
+        float cover = 1. - (1. - c1) * (1. - c2);
         if (cover < .002) discard;
         // Lit from below: brighter where the cloud thins out underneath.
         float below = fbm(p - vec2(0., .14));
         float lit = clamp((n - below) * 5. + .45, 0., 1.);
+        // The near layer's wisps are thin: lit right through.
+        lit = mix(lit, 1., c2 / max(cover, .001) * .6);
         vec3 col = mix(uDim, uLit, lit * .8 + .2 * (1. - smoothstep(1., 4., q.y)));
         // In front of the sun or the moon: backlit, glowing at the edges.
         float d = length(q - uBody.xy) / uBody.z;
