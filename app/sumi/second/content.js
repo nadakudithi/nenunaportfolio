@@ -15,7 +15,7 @@ export const chapters = [
 ];
 
 export const before = [
-  { art: "before-job", alt: "Harsha as a young clerk, head in hand, surrounded by ledgers and chests of coins.", title: "The job", body: "A year at Credain, designing treasury and settlement products. Where one unclear screen can change what someone does with their money." },
+  { art: "before-job", alt: "Harsha at his desk, head in hand, surrounded by ledgers and chests of coins.", title: "The job", body: "A year at Credain, designing treasury and settlement products. Where one unclear screen can change what someone does with their money." },
   { art: "before-mentor", alt: "An old master points at a scroll of boxes and arrows while Harsha kneels with a brush.", title: "The mentor", body: "Then a fellowship under UX Anudeep. Question every screen. Every decision. And where it leads." },
   { art: "before-shift", alt: "Late at night, Harsha builds a clockwork bird by lamplight.", title: "The shift", body: "So I stopped just designing things. I started building them. AI tools, real code, motion until it feels right." },
   { art: "before-now", alt: "Harsha ties on a straw hat in a doorway. A frame of red parcels waits on the step. It’s raining.", title: "Now", body: "Now I’m making my own products. Some of them even ship." }
