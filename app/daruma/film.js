@@ -13,7 +13,7 @@ import { createNight, createSky, createVoid } from "./night";
 
 export async function createFilm(root, { canvas, sound, say }) {
   const small = Math.min(window.innerWidth, window.innerHeight) < 620 || window.matchMedia("(pointer: coarse)").matches, rest = () => new Promise((r) => setTimeout(r));
-  await Promise.race([Promise.all([document.fonts.load(`40px ${FAT}`, "FINANCE福一二三四五六七火当たり遊夜楽"), document.fonts.load(`40px ${FAT}`, "ゲームカプセルンタ")]), new Promise((r) => setTimeout(r, 3500))]).catch(() => {});
+  await Promise.race([Promise.all([document.fonts.load(`40px ${FAT}`, "CREDAIN福一二三四五六七火当たり遊夜楽"), document.fonts.load(`40px ${FAT}`, "ゲームカプセルンタ")]), new Promise((r) => setTimeout(r, 3500))]).catch(() => {});
   const stage = createStage(canvas, AIR, small), { scene, camera } = stage, kit = { scene, stage, small }; await rest();
   const doll = createDoll(small), brush = createBrush(); scene.add(doll.group, brush); await rest();
   const sets = []; for (const make of [createHall, createGates, createDoors]) { sets.push(make(kit)); await rest(); } sets.push(...createJobs(kit)); await rest(); for (const make of [createNight, createSky, createEnd, createVoid]) { sets.push(make(kit)); await rest(); }

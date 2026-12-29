@@ -16,7 +16,7 @@ export const chapters = [
 ];
 
 export const before = [
-  { art: "shadow/before-job", alt: "Harsha as a young clerk, head in hand, surrounded by ledgers and chests of coins.", glyph: "机", gloss: "desk", title: "Real money", body: "I spent a year at Credain, working on treasury and settlement products. When a button moves real money, nobody should have to wonder what it does." },
+  { art: "shadow/before-job", alt: "Harsha at his desk, head in hand, surrounded by ledgers and chests of coins.", glyph: "机", gloss: "desk", title: "Real money", body: "I spent a year as a designer at Credain, on treasury and settlement products. When a button moves real money, nobody should have to wonder what it does." },
   { art: "shadow/before-mentor", alt: "An old master points at a scroll of boxes and arrows while Harsha kneels with a brush.", glyph: "師", gloss: "teacher", title: "But why", body: "Then I joined UX Anudeep’s fellowship and learned to ask why a screen exists before deciding how it looks. Some screens don’t survive the question." },
   { art: "shadow/before-shift", alt: "Late at night, Harsha builds a clockwork bird by lamplight.", glyph: "作", gloss: "make", title: "Build it", body: "A drawing of an app can only tell you so much. So now I build what I design, with AI tools and real code, until it moves the way I pictured it." },
   { art: "shadow/before-now", alt: "Harsha ties on a straw hat in a doorway. A frame of red parcels waits on the step. It’s raining.", glyph: "今", gloss: "now", title: "Now", body: "Now I’m making my own products. Some of them even ship." }

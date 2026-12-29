@@ -13,7 +13,7 @@ export function createHall({ scene }) {
   const c = crate(g); c.add(lacquer("#15100f"), place(puck(3.5, BASE, .1), [0, BASE / 2, 0])); c.add(gold(), place(new THREE.TorusGeometry(3.5, .05, 10, 90), [0, BASE / 2, 0], [Math.PI / 2, 0, 0])); c.close();
   const R = 2.75, slabs = before.map((b, i) => {
     const s = new THREE.Group(), [paint, ink] = PAINT[i]; s.add(mesh(puck(R, SLAB, .2, 96), lacquer(paint, { roughness: .42, bumpMap: rough(9), bumpScale: .3 })));
-    const band = words(2048, 512, (x, w, h) => { x.fillStyle = ink; x.font = `400 330px ${FAT}`; x.textAlign = "center"; x.textBaseline = "middle"; const wide = x.measureText(b.word).width; x.setTransform(Math.min(1, 1900 / wide), 0, 0, 1, w / 2, h / 2 + 8); x.fillText(b.word, 0, 0); });
+    const band = words(2048, 512, (x, w, h) => { x.fillStyle = ink; x.font = `400 330px ${FAT}`; x.textAlign = "center"; x.textBaseline = "middle"; const wide = x.measureText(b.word).width; const fit = Math.min(1, 1330 / wide); x.setTransform(fit, 0, 0, fit, w / 2, h / 2 + 8); x.fillText(b.word, 0, 0); });
     const a = 2.05, label = mesh(new THREE.CylinderGeometry(R + .006, R + .006, SLAB * .94, 64, 1, true, -a / 2, a), new THREE.MeshPhysicalMaterial({ map: band, transparent: true, roughness: .4, clearcoat: 1, clearcoatRoughness: .1 }), { cast: false }); s.add(label); g.add(s); return s;
   });
   // The hammer. Its head points along x; nobody ever says who's holding it.
