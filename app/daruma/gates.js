@@ -1,0 +1,29 @@
+/* A thousand red gates. Well, forty-six. He goes through them like the first domino. */
+import { THREE, clamp, crate, dice, fbm, fuse, lacquer, lerp, many, matte, mesh, out, place, ramp, rod, rough, smooth, speck, box, ball } from "./kit";
+import { T } from "./times";
+import { LONG, path } from "./places";
+import { pathAt } from "./course";
+
+export function createGates({ scene, small }) {
+  const g = new THREE.Group(); scene.add(g); const r = dice(11), N = 46, p = new THREE.Vector3(), t = new THREE.Vector3(), s = new THREE.Vector3();
+  const bow = (w, h, d, y, lift) => { const b = box(w, h, d, .06, 6), a = b.attributes.position; for (let i = 0; i < a.count; i++) { const x = a.getX(i) / (w / 2); a.setY(i, a.getY(i) + y + lift * x * x); } b.computeVertexNormals(); return b; };
+  // A torii, standing on the ground at the origin.
+  const red = fuse(...[-1, 1].flatMap((k) => [place(rod(.3, .36, 6.6, 20), [k * 2.75, 3.3, 0], [0, 0, k * .03])]), place(box(6.9, .42, .32), [0, 5.35, 0]), bow(8.1, .42, .5, 6.72, .26), place(box(.5, .8, .24), [0, 6, 0])), black = fuse(...[-1, 1].map((k) => place(rod(.4, .44, 1, 20), [k * 2.84, .5, 0], [0, 0, k * .03])), bow(8.7, .24, .72, 7.03, .32));
+  const A = many(red, lacquer("#e8431a", { roughness: .5, bumpMap: rough(10), bumpScale: .5 }), N), B = many(black, lacquer("#15110f", { roughness: .5 }), N); g.add(A, B);
+  const at = Array.from({ length: N }, (_, i) => { const u = .085 + i / (N - 1) * .8; path.getPointAt(u, p); path.getTangentAt(u, t); return { u, p: p.clone(), yaw: Math.atan2(-t.x, -t.z), tip: -1, k: .94 + r() * .12 }; });
+  const m = new THREE.Matrix4(), e = new THREE.Euler(0, 0, 0, "YXZ"), q = new THREE.Quaternion(), one = new THREE.Vector3();
+  // The ground follows the path: flagstones down the middle, moss everywhere else.
+  const ground = (half, cols, lift, mat, bump, tile) => { const rows = 170, pos = [], uv = [], idx = []; for (let i = 0; i <= rows; i++) { const u = i / rows; path.getPointAt(u, p); path.getTangentAt(u, t); s.set(-t.z, 0, t.x).normalize(); const more = i === 0 ? 40 : 0; for (let j = 0; j <= cols; j++) { const x = (j / cols * 2 - 1) * half, d = Math.max(0, Math.abs(x) - 3.4), px = p.x + s.x * x, pz = p.z + s.z * x + more; pos.push(px, p.y + lift + (bump ? Math.min(d, 6) * .1 + (fbm(px * .16 + 40, pz * .16 + 900, 256, 256, 3) - .45) * Math.min(1, d / 5) * 7 + d * .1 : 0), pz); uv.push(x / tile, u * LONG / tile); if (i < rows && j < cols) { const k = i * (cols + 1) + j; idx.push(k, k + 1, k + cols + 1, k + 1, k + cols + 2, k + cols + 1); } } } const b = new THREE.BufferGeometry(); b.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); b.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); b.setIndex(idx); b.computeVertexNormals(); return mesh(b, mat, { cast: false }); };
+  const moss = speck("#7f9a3c", "#33491c"); g.add(ground(46, 60, -.12, matte("#ffffff", { map: moss, bumpMap: moss, bumpScale: 5, side: THREE.DoubleSide }), true, 9));
+  const slab = box(1.62, .3, 1.5, .09, 3), slabs = many(slab, matte("#ffffff", { map: speck("#b9b3a4", "#77725f", 30), roughness: .9 }), 4 * 116, { cast: false }), tint = new THREE.Color(); for (let i = 0; i < 116; i++) { const u = i / 115; path.getPointAt(u, p); path.getTangentAt(u, t); s.set(-t.z, 0, t.x).normalize(); const yaw = Math.atan2(-t.x, -t.z), pitch = Math.asin(clamp(t.y, -1, 1)); for (let j = 0; j < 4; j++) { const x = (j - 1.5) * 1.68 + (i % 2) * .3; slabs.put(i * 4 + j, [p.x + s.x * x, p.y - .15 + (r() - .5) * .05, p.z + s.z * x], [pitch, yaw + (r() - .5) * .04, 0], [1, 1, .94]); slabs.setColorAt(i * 4 + j, tint.setScalar(.78 + r() * .3)); } } g.add(slabs);
+  // Cedars, and a stone lantern here and there.
+  const trunk = rod(.7, 1.15, 70, 14); trunk.translate(0, 30, 0); const bark = many(trunk, matte("#ffffff", { map: (() => { const w = speck("#7d6450", "#3b2c23", 20).clone(); w.repeat.set(3, .5); w.needsUpdate = true; return w; })(), roughness: .95 }), small ? 60 : 120), side = (u, x, to) => { path.getPointAt(u, p); path.getTangentAt(u, t); return to.set(p.x - t.z * x, p.y, p.z + t.x * x); }; for (let i = 0; i < bark.count; i++) { const x = (6.5 + r() ** 1.4 * 34) * (i % 2 ? 1 : -1); side(r(), x, s); bark.put(i, s.toArray(), [(r() - .5) * .07, r() * 6, (r() - .5) * .07], .55 + r() * .75); bark.setColorAt(i, tint.setScalar(.7 + r() * .5)); } g.add(bark);
+  const lamp = fuse(place(rod(.5, .62, .4, 6), [0, .2, 0]), place(rod(.2, .24, 1.5, 12), [0, 1.1, 0]), place(rod(.55, .3, .3, 6), [0, 2, 0]), place(box(.62, .6, .62, .05), [0, 2.42, 0]), place(rod(.12, .95, .5, 6), [0, 2.98, 0]), place(ball(.16, 12, 8), [0, 3.32, 0])), lamps = many(lamp, matte("#ffffff", { map: speck("#a9a592", "#5f6650", 14), roughness: .95 }), 16); for (let i = 0; i < 16; i++) { side(.06 + Math.floor(i / 2) * .115, i % 2 ? 4.6 : -4.6, s); lamps.put(i, [s.x, s.y + .05, s.z]); } g.add(lamps);
+  // Leaves knocked loose.
+  const L = small ? 60 : 130, leaf = new THREE.PlaneGeometry(.22, .3), leaves = many(leaf, matte("#e4761f", { side: THREE.DoubleSide }), L, { cast: false }), seed = Array.from({ length: L }, () => [r(), r() * 26 - 13, r() * 9, r() * 6]); g.add(leaves);
+  return { group: g, from: T.off + .3, to: T.doors[0] + 1, update({ v, now }) {
+    const here = pathAt(ramp(v, ...T.gates)) * LONG * (v < T.gates[0] ? 0 : 1);
+    at.forEach((a, i) => { const d = here - a.u * LONG, u = clamp((d + .3) / 7.5), tip = -(u * u * 1.06 + (u >= 1 ? 0 : 0)); if (tip === a.tip) return; a.tip = tip; e.set(tip, a.yaw, 0); m.compose(a.p, q.setFromEuler(e), one.setScalar(a.k)); A.setMatrixAt(i, m); B.setMatrixAt(i, m); A.instanceMatrix.needsUpdate = B.instanceMatrix.needsUpdate = true; });
+    seed.forEach(([u, x, y, k], i) => { side(u, x, s); const h = ((y - now * .7 + k) % 9 + 9) % 9; leaves.put(i, [s.x + Math.sin(now + k) * .8, s.y + h, s.z], [now * 1.3 + k, k, now + k * 2]); }); leaves.instanceMatrix.needsUpdate = true;
+  } };
+}
