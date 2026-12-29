@@ -11,6 +11,8 @@
 const KEY = "sh-sound-v2";
 // Overall level of the effects.
 const VOLUME = 1;
+// How far up a page's volume control is, 0 to 1. Full unless a page has one.
+let level = 1;
 let context = null;
 let master = null;
 let noise = null;
@@ -31,7 +33,7 @@ const ensure = () => {
   try {
     context = new AudioContext();
     master = context.createGain();
-    master.gain.value = enabled ? VOLUME : 0;
+    master.gain.value = enabled ? VOLUME * level : 0;
     // A limiter that only catches peaks, so stacked sounds never clip.
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -4;
@@ -640,6 +642,13 @@ export const setRoll = (speed) => {
 export const isEnabled = () => enabled;
 export const subscribe = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
 
+export const getLevel = () => level;
+export const setLevel = (to) => {
+  level = Math.min(1, Math.max(0, to));
+  if (master && enabled) master.gain.setTargetAtTime(VOLUME * level, context.currentTime, .04);
+  listeners.forEach((listener) => listener());
+};
+
 export const setEnabled = (on) => {
   enabled = on;
   try { window.localStorage.setItem(KEY, on ? "on" : "off"); } catch {}
@@ -647,7 +656,7 @@ export const setEnabled = (on) => {
   if (master) {
     const now = context.currentTime;
     master.gain.cancelScheduledValues(now);
-    master.gain.setTargetAtTime(on ? VOLUME : 0, now, .04);
+    master.gain.setTargetAtTime(on ? VOLUME * level : 0, now, .04);
   }
   if (!on) setCrackle(false);
   listeners.forEach((listener) => listener());
