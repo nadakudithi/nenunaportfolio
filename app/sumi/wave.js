@@ -1,0 +1,35 @@
+/* The wave. It gets up slowly, leans over, and he flies in under the lip. */
+import * as THREE from "three";
+import { inkMaterial } from "./stage";
+import { SEA, clamp, ramp, rnd } from "./flight";
+const Z = -690;
+// Its side view, as (towards you, up): up the hollow face, out along the lip, back over the top. Lying down, and standing.
+const TALL = [[74, -3], [40, 0], [14, 4], [-3, 14], [-13, 30], [-14, 48], [-5, 65], [10, 75], [27, 74], [40, 64], [47, 51], [53, 60], [47, 76], [31, 89], [8, 93], [-20, 82], [-52, 56], [-92, 26], [-150, -3]];
+const LOW = TALL.map((_, i) => { const z = 74 - 224 * i / (TALL.length - 1); return [z, -3 + 20 * Math.exp(-(((z + 20) / 52) ** 2))]; });
+const LIP = 10 / (TALL.length - 1);
+
+export function createWave(small) {
+  const group = new THREE.Group(), X = small ? 90 : 170, S = small ? 80 : 130, a = new THREE.CatmullRomCurve3(LOW.map(([z, y]) => new THREE.Vector3(0, y, z))), b = new THREE.CatmullRomCurve3(TALL.map(([z, y]) => new THREE.Vector3(0, y, z))), U = { uRise: { value: 0 } };
+  const at = (c, t) => c.getPoint(clamp(t)), side = [], posA = [], posB = [], uv = [], ix = []; for (let j = 0; j <= S; j++) { const p = at(a, j / S), q = at(b, j / S); side.push([p, q]); }
+  for (let i = 0; i <= X; i++) for (let j = 0; j <= S; j++) { const x = (i / X - .5) * 460, [p, q] = side[j]; posA.push(x, p.y, p.z); posB.push(q.y, q.z); uv.push(x, j / S); if (i < X && j < S) { const k = i * (S + 1) + j; ix.push(k, k + 1, k + S + 1, k + 1, k + S + 2, k + S + 1); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(posA, 3)); g.setAttribute("aB", new THREE.Float32BufferAttribute(posB, 2)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix);
+  // How far up it is, out at x: the middle goes first.
+  const HOW = `uniform float uRise; float how(float x) { float m = exp(-pow((x - 8.) / 150., 2.)); return smoothstep(0., 1., uRise * (.6 + .72 * m) - (1. - m) * .16) ; }`;
+  const m = new THREE.Mesh(g, inkMaterial({ side: THREE.DoubleSide, uniforms: U, vertex: HOW + `in vec2 aB; out vec2 vUv; out vec3 vP; out float vD, vK; void main() { float k = how(position.x); vec2 q = mix(position.yz, aB, k); q.x *= 1. + .06 * sin(position.x * .045 + 1.); float r = noise(vec2(position.x * .07, uv.y * 9. - uTime * .5)) - .5; q += r * vec2(3.4, 3.) * (.4 + k); vec4 w = modelMatrix * vec4(position.x, q.x, q.y + sin(position.x * .021) * 9., 1.); vP = w.xyz; vUv = uv; vK = k; vec4 v = viewMatrix * w; vD = -v.z; gl_Position = projectionMatrix * v; }`,
+    fragment: `in vec2 vUv; in vec3 vP; in float vD, vK; void main() { vec3 n = normalize(cross(dFdx(vP), dFdy(vP))); float t = vUv.y, l = abs(dot(n, uLight));
+      // Water pulled up the face in long bands, and foam breaking off along the lip.
+      float x = vUv.x * .115 + fbm3(vec2(vUv.x * .035, t * 3. - uTime * .12)) * 2.6 + sin(t * 7. + vUv.x * .02) * .5, band = fract(x), line = smoothstep(.1, .02, abs(band - .5)), id = hash(vec2(floor(x), 3.));
+      float c = mix(.1, .2, smoothstep(.2, .8, l)); c = mix(c, mix(.24, .4, id), smoothstep(.18, .3, band) * smoothstep(.52, .42, band)); c = mix(c, .74, line * .8 * smoothstep(.25, .6, noise(vec2(x * 1.3, t * 34. - uTime * 1.2))));
+      float lip = abs(t - ${LIP.toFixed(3)}), f = fbm(vec2(vUv.x * .11, t * 22. - uTime * .7)), foam = smoothstep(.0, .06, (.085 + .07 * (f - .35) * 4. * step(${LIP.toFixed(3)}, t) + .02) * vK - lip + (f - .5) * .14); foam = max(foam, smoothstep(.66, .7, f) * smoothstep(.34, .05, lip) * vK * .9);
+      c = mix(c, .9 - .16 * smoothstep(.45, .6, noise(vP.xy * .5 + vP.z * .3)), foam); oColor = vec4(fade(vec3(c, c * .99, c * .965), vD * .8, 999.), 0.); info(vec3(foam, 0., 1.), vD, foam * .55); }` })); m.frustumCulled = false; group.add(m);
+  // Its fingers.
+  { const n = small ? 150 : 360, R = 7, C = 6, p = [], id = []; for (let i = 0; i <= R; i++) { const t = i / R, r = .34 * (1 - t) ** .7 + .01, bend = t * t * 1.25; for (let j = 0; j < C; j++) { const q = j / C * 6.283; p.push(Math.cos(q) * r, -t * 1.7 + Math.sin(q) * r * .4, Math.sin(q) * r + .7 * t - bend); if (i < R) { const k = i * C + j, k2 = i * C + (j + 1) % C; id.push(k, k2, k + C, k2, k2 + C, k + C); } } }
+    const h = new THREE.InstancedBufferGeometry(); h.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); h.setIndex(id); h.instanceCount = n; const L = [at(a, LIP), at(b, LIP)], T = [], W = []; for (let i = 0; i < n; i++) { const t = LIP + (rnd(i + 3) - .25) * .05, q = at(b, t), o = at(a, t); T.push((i / n - .5) * 400 + rnd(i) * 2, q.y, q.z, 0); W.push(o.y, o.z, 1.6 + rnd(i + 8) ** 2 * 5.4, rnd(i + 5)); } h.setAttribute("aT", new THREE.InstancedBufferAttribute(new Float32Array(T), 4)); h.setAttribute("aW", new THREE.InstancedBufferAttribute(new Float32Array(W), 4)); void L;
+    const c = new THREE.Mesh(h, inkMaterial({ side: THREE.DoubleSide, uniforms: U, vertex: HOW + `in vec4 aT, aW; out vec3 vP; out float vD; void main() { float k = how(aT.x), s = aW.z * smoothstep(.45, .95, k), a = (aW.w - .5) * 2.6, b = sin(uTime * 1.6 + aW.w * 30.) * .16; vec3 p = position * s; p.yz = mat2(cos(b), sin(b), -sin(b), cos(b)) * p.yz; p.xz = mat2(cos(a), sin(a), -sin(a), cos(a)) * p.xz; vec2 q = mix(aW.xy, aT.yz, k); q.x *= 1. + .06 * sin(aT.x * .045 + 1.); vec4 w = modelMatrix * vec4(p + vec3(aT.x, q.x, q.y + sin(aT.x * .021) * 9.), 1.); if (s < .05) w.y = -9999.; vP = w.xyz; vec4 v = viewMatrix * w; vD = -v.z; gl_Position = projectionMatrix * v; }`,
+      fragment: `in vec3 vP; in float vD; void main() { vec3 n = normalize(cross(dFdx(vP), dFdy(vP))); float t = .74 + .2 * abs(n.y); oColor = vec4(fade(vec3(t, t * .99, t * .965), vD * .8, 999.), 0.); info(vec3(0., 0., 1.), vD, 1.); }` })); c.frustumCulled = false; group.add(c); }
+  // And what flies off them.
+  { const n = small ? 120 : 320, h = new THREE.InstancedBufferGeometry(); h.setAttribute("position", new THREE.Float32BufferAttribute([0, 1, 0, .8, 0, 0, 0, -1, 0, -.8, 0, 0], 3)); h.setIndex([0, 1, 2, 0, 2, 3]); h.instanceCount = n; h.setAttribute("aR", new THREE.InstancedBufferAttribute(new Float32Array(n * 4).map((_, i) => rnd(i * 2.3)), 4)); const q = at(b, LIP), o = at(a, LIP);
+    const c = new THREE.Mesh(h, inkMaterial({ side: THREE.DoubleSide, uniforms: U, vertex: HOW + `in vec4 aR; out vec3 vP; out float vD; void main() { float x = (aR.x - .5) * 260., k = how(x), t = fract(uTime * (.16 + .1 * aR.y) + aR.z); vec3 p = vec3(x + (aR.y - .5) * 14. * t, mix(${o.y.toFixed(1)}, ${q.y.toFixed(1)}, k) + 9. * t - 58. * t * t + aR.w * 8., mix(${o.z.toFixed(1)}, ${q.z.toFixed(1)}, k) + 26. * t * aR.w); vec4 w = modelMatrix * vec4(p, 1.); vP = w.xyz; vec4 v = viewMatrix * w; v.xy += position.xy * (.16 + .5 * aR.w * aR.w) * smoothstep(.6, 1., k); vD = -v.z; gl_Position = projectionMatrix * v; }`, fragment: `in vec3 vP; in float vD; void main() { oColor = vec4(fade(vec3(.92, .91, .88), vD * .8, 999.), 0.); info(vec3(0., 0., 1.), vD, .7); }` })); c.frustumCulled = false; group.add(c); }
+  group.position.set(0, SEA, Z);
+  return { group, rise(k) { U.uRise.value = ramp(k, 0, 1); } };
+}

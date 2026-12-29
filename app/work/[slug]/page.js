@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "@phosphor-icons/react";
 
@@ -7,9 +8,12 @@ export default function CaseStudy() {
   const { slug } = useParams();
   const router = useRouter();
   const title = slug.split("-").map((x) => x[0].toUpperCase() + x.slice(1)).join(" ");
+  // Go back to whichever version of the portfolio opened this.
+  const from = useRef("/#work");
+  useEffect(() => { try { const back = sessionStorage.getItem("sh-work-back"); if (back) from.current = back; sessionStorage.removeItem("sh-work-back"); } catch {} }, []);
   const goBack = (event) => {
     event.preventDefault();
-    const navigate = () => router.push("/#work");
+    const navigate = () => router.push(from.current);
     if (document.startViewTransition) document.startViewTransition(navigate);
     else navigate();
   };
